@@ -24,19 +24,27 @@ final class GameLoop implements Runnable {
     }
 
     synchronized void start() {
+        if (thread != null && thread.isAlive()) {
+            if (running) return;
+            throw new IllegalStateException("Previous game loop is still stopping");
+        }
         running = true;
         thread = new Thread(this, "IgnisGameLoop");
         thread.start();
     }
 
-    synchronized void stop() {
-        running = false;
+    void stop() {
+        Thread stoppingThread;
+        synchronized (this) {
+            running = false;
+            stoppingThread = thread;
+        }
         // Joining from the loop thread itself would deadlock (self-join)
-        if (thread == null || thread == Thread.currentThread()) {
+        if (stoppingThread == null || stoppingThread == Thread.currentThread()) {
             return;
         }
         try {
-            thread.join(2000);
+            stoppingThread.join(2000);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -48,6 +56,17 @@ final class GameLoop implements Runnable {
 
     @Override
     public void run() {
+        try {
+            runLoop();
+        } finally {
+            running = false;
+            synchronized (this) {
+                if (thread == Thread.currentThread()) thread = null;
+            }
+        }
+    }
+
+    private void runLoop() {
         long lastTime = System.nanoTime();
         final double ns = 1_000_000_000.0 / Game.TICKS_PER_SECOND;
         double delta = 0;
