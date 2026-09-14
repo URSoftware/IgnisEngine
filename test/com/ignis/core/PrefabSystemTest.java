@@ -99,6 +99,96 @@ class PrefabSystemTest {
     }
 
     @Test
+    void inheritedChangesRemainInheritedAcrossTwoSaves() throws Exception {
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject source = new GameObject("Box", game, 0, 0, 32, 32);
+        assertTrue(manager.savePrefab(source, "Box"));
+        GameObject instance = manager.instantiatePrefab("Box");
+        game.addEntity(instance);
+        instance.setX(99);
+
+        source.setRotation(30);
+        source.setSpritePath("textures/first.png");
+        assertTrue(manager.savePrefab(source, "Box"));
+        assertEquals(30, instance.getRotation());
+        assertFalse(instance.getPrefabLink().isOverridden("rotation"));
+        assertFalse(instance.getPrefabLink().isOverridden("spritePath"));
+
+        source.setRotation(60);
+        source.setSpritePath("textures/second.png");
+        assertTrue(manager.savePrefab(source, "Box"));
+        assertEquals(60, instance.getRotation());
+        assertEquals("textures/second.png", instance.getSpritePath());
+        assertEquals(99, instance.getX());
+    }
+
+    @Test
+    void dimensionsAreLocalOverridesAndCanBeRevertedIndividually() throws Exception {
+        writePrefab("Box", 32, "textures/box.png");
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject instance = manager.instantiatePrefab("Box");
+        game.addEntity(instance);
+        instance.setWidth(64);
+        instance.setHeight(48);
+        assertTrue(instance.getPrefabLink().isOverridden("width"));
+        assertTrue(instance.getPrefabLink().isOverridden("height"));
+
+        assertTrue(manager.revertProperty(instance, "width"));
+        assertEquals(32, instance.getWidth());
+        assertFalse(instance.getPrefabLink().isOverridden("width"));
+        assertEquals(48, instance.getHeight());
+        assertTrue(instance.getPrefabLink().isOverridden("height"));
+
+        assertFalse(manager.revertProperty(instance, "unknown"));
+        assertTrue(instance.getPrefabLink().isOverridden("height"));
+        assertTrue(manager.revertProperty(instance, "height"));
+        assertEquals(32, instance.getHeight());
+        assertFalse(instance.getPrefabLink().isOverridden("height"));
+    }
+
+    @Test
+    void savedPrefabPreservesTagAndLayerAcrossInstantiationAndPropagation() throws Exception {
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject source = new GameObject("Marker", game, 0, 0, 32, 32);
+        source.setTag("enemy");
+        source.setLayer("Combat");
+        assertTrue(manager.savePrefab(source, "Marker"));
+
+        GameObject instance = manager.instantiatePrefab("Marker");
+        game.addEntity(instance);
+        assertEquals("enemy", instance.getTag());
+        assertEquals("Combat", instance.getLayer());
+
+        source.setTag("boss");
+        source.setLayer("Foreground");
+        assertTrue(manager.savePrefab(source, "Marker"));
+        assertEquals("boss", instance.getTag());
+        assertEquals("Foreground", instance.getLayer());
+        assertFalse(instance.getPrefabLink().isOverridden("tag"));
+        assertFalse(instance.getPrefabLink().isOverridden("layer"));
+    }
+
+    @Test
+    void savingPrefabReplacesCompleteJsonWithoutLeavingTempFiles() throws Exception {
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject source = new GameObject("Box", game, 0, 0, 32, 32);
+        assertTrue(manager.savePrefab(source, "Box"));
+        Path target = projectFolder.resolve("prefabs/Box.prefab.json");
+        assertEquals(32, new JSONObject(Files.readString(target)).getJSONObject("transform").getInt("width"));
+
+        source.setWidth(64);
+        assertTrue(manager.savePrefab(source, "Box"));
+        assertEquals(64, new JSONObject(Files.readString(target)).getJSONObject("transform").getInt("width"));
+        try (var entries = Files.list(target.getParent())) {
+            assertEquals(1, entries.count());
+        }
+    }
+
+    @Test
     void applyOverridesToPrefabUpdatesBaseAndClearsOverrides() throws Exception {
         writePrefab("Box", 32, "textures/box.png");
         Game game = new Game();

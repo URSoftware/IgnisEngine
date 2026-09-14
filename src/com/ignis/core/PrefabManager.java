@@ -3,6 +3,10 @@ package com.ignis.core;
 import org.json.JSONObject;
 import org.json.JSONArray;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -71,9 +75,7 @@ public class PrefabManager {
             
             File prefabFile = new File(prefabsFolder, prefabName + ".prefab.json");
             
-            try (FileWriter writer = new FileWriter(prefabFile)) {
-                writer.write(prefabJson.toString(2));
-            }
+            writePrefabAtomically(prefabFile.toPath(), prefabJson.toString(2));
             // Salvar duas vezes dentro do mesmo tick de mtime (resolucao do FS pode
             // ser de 1s) deixaria o cache servindo a versao antiga: invalida na mao.
             invalidatePrefabCache(prefabName);
@@ -97,6 +99,8 @@ public class PrefabManager {
         // Basic properties
         json.put("type", object.getType());
         json.put("name", object.getName());
+        json.put("tag", object.getTag());
+        json.put("layer", object.getLayer());
         
         // Transform
         JSONObject transform = new JSONObject();
@@ -197,25 +201,24 @@ public class PrefabManager {
             for (GameObject obj : game.getEntities()) {
                 if (obj.isPrefabInstance() && prefabName.equals(obj.getPrefabLink().getPrefabName())) {
                     PrefabLink link = obj.getPrefabLink();
-
-                    if (transform != null) {
-                        if (!link.isOverridden("x")) obj.x = transform.optDouble("x", obj.getX());
-                        if (!link.isOverridden("y")) obj.y = transform.optDouble("y", obj.getY());
-                        if (!link.isOverridden("rotation")) obj.setRotation(transform.optDouble("rotation", 0));
-                        if (!link.isOverridden("width")) obj.setWidth(transform.optInt("width", obj.getWidth()));
-                        if (!link.isOverridden("height")) obj.setHeight(transform.optInt("height", obj.getHeight()));
-                    }
-
-                    if (prefabJson.has("spritePath") && !link.isOverridden("spritePath")) {
-                        obj.setSpritePath(prefabJson.getString("spritePath"));
-                    }
-
-                    if (prefabJson.has("tag") && !link.isOverridden("tag")) {
-                        obj.setTag(prefabJson.getString("tag"));
-                    }
-                    if (prefabJson.has("layer") && !link.isOverridden("layer")) {
-                        obj.setLayer(prefabJson.getString("layer"));
-                    }
+                    obj.applyPrefabBaseState(() -> {
+                        if (transform != null) {
+                            if (!link.isOverridden("x")) obj.setX(transform.optDouble("x", obj.getX()));
+                            if (!link.isOverridden("y")) obj.setY(transform.optDouble("y", obj.getY()));
+                            if (!link.isOverridden("rotation")) obj.setRotation(transform.optDouble("rotation", 0));
+                            if (!link.isOverridden("width")) obj.setWidth(transform.optInt("width", obj.getWidth()));
+                            if (!link.isOverridden("height")) obj.setHeight(transform.optInt("height", obj.getHeight()));
+                        }
+                        if (prefabJson.has("spritePath") && !link.isOverridden("spritePath")) {
+                            obj.setSpritePath(prefabJson.getString("spritePath"));
+                        }
+                        if (prefabJson.has("tag") && !link.isOverridden("tag")) {
+                            obj.setTag(prefabJson.getString("tag"));
+                        }
+                        if (prefabJson.has("layer") && !link.isOverridden("layer")) {
+                            obj.setLayer(prefabJson.getString("layer"));
+                        }
+                    });
                 }
             }
         } catch (Exception e) {
@@ -232,7 +235,6 @@ public class PrefabManager {
         boolean saved = savePrefab(instance, prefabName);
         if (saved) {
             instance.getPrefabLink().clearAllOverrides();
-            propagateChanges(prefabName);
         }
         return saved;
     }
@@ -276,6 +278,8 @@ public class PrefabManager {
      */
     public boolean revertProperty(GameObject instance, String propertyName) {
         if (instance == null || !instance.isPrefabInstance() || propertyName == null) return false;
+        if (!java.util.Set.of("x", "y", "rotation", "width", "height",
+                "spritePath", "tag", "layer").contains(propertyName)) return false;
         String prefabName = instance.getPrefabLink().getPrefabName();
         File prefabFile = new File(prefabsFolder, prefabName + ".prefab.json");
         if (!prefabFile.exists()) return false;
@@ -284,26 +288,24 @@ public class PrefabManager {
             JSONObject json = prefabJson(prefabFile);
             JSONObject transform = json.optJSONObject("transform");
 
-            switch (propertyName) {
-                case "x":
-                    if (transform != null) instance.setX(transform.optDouble("x", 0));
-                    break;
-                case "y":
-                    if (transform != null) instance.setY(transform.optDouble("y", 0));
-                    break;
-                case "rotation":
-                    if (transform != null) instance.setRotation(transform.optDouble("rotation", 0));
-                    break;
-                case "spritePath":
-                    if (json.has("spritePath")) instance.setSpritePath(json.getString("spritePath"));
-                    break;
-                case "tag":
-                    if (json.has("tag")) instance.setTag(json.getString("tag"));
-                    break;
-                case "layer":
-                    if (json.has("layer")) instance.setLayer(json.getString("layer"));
-                    break;
-            }
+            boolean transformField = java.util.Set.of("x", "y", "rotation", "width", "height")
+                    .contains(propertyName);
+            if (transformField ? transform == null || !transform.has(propertyName)
+                    : !json.has(propertyName)) return false;
+
+            instance.applyPrefabBaseState(() -> {
+                switch (propertyName) {
+                    case "x" -> instance.setX(transform.getDouble("x"));
+                    case "y" -> instance.setY(transform.getDouble("y"));
+                    case "rotation" -> instance.setRotation(transform.getDouble("rotation"));
+                    case "width" -> instance.setWidth(transform.getInt("width"));
+                    case "height" -> instance.setHeight(transform.getInt("height"));
+                    case "spritePath" -> instance.setSpritePath(json.getString("spritePath"));
+                    case "tag" -> instance.setTag(json.getString("tag"));
+                    case "layer" -> instance.setLayer(json.getString("layer"));
+                    default -> throw new IllegalArgumentException("Unsupported prefab property");
+                }
+            });
             instance.getPrefabLink().removeOverride(propertyName);
             return true;
         } catch (Exception e) {
@@ -347,6 +349,9 @@ public class PrefabManager {
         object.setRotation(transform.optDouble("rotation", 0));
         object.setWidth(transform.getInt("width"));
         object.setHeight(transform.getInt("height"));
+
+        if (json.has("tag")) object.setTag(json.getString("tag"));
+        if (json.has("layer")) object.setLayer(json.getString("layer"));
         
         // Sprite
         if (json.has("spritePath")) {
@@ -516,14 +521,27 @@ public class PrefabManager {
         prefabCache.remove(new File(prefabsFolder, prefabName + ".prefab.json").getPath());
     }
 
-    private String readFile(File file) throws IOException {
-        StringBuilder content = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                content.append(line).append("\n");
+    private void writePrefabAtomically(Path target, String content) throws IOException {
+        Path temporary = Files.createTempFile(target.getParent(), ".ignis-prefab-", ".tmp");
+        try {
+            Files.writeString(temporary, content, StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicFailure) {
+                try {
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException regularFailure) {
+                    regularFailure.addSuppressed(atomicFailure);
+                    throw regularFailure;
+                }
             }
+        } finally {
+            Files.deleteIfExists(temporary);
         }
-        return content.toString();
+    }
+
+    private String readFile(File file) throws IOException {
+        return Files.readString(file.toPath(), StandardCharsets.UTF_8);
     }
 }

@@ -199,8 +199,20 @@ public class GameObject {
     }
 
     public void notifyOverride(String propertyName) {
-        if (prefabLink != null && propertyName != null && !propertyName.trim().isEmpty()) {
+        if (prefabLink != null && prefabOverrideSuppressionDepth == 0
+                && propertyName != null && !propertyName.trim().isEmpty()) {
             prefabLink.setOverride(propertyName);
+        }
+    }
+
+    private int prefabOverrideSuppressionDepth;
+
+    void applyPrefabBaseState(Runnable change) {
+        prefabOverrideSuppressionDepth++;
+        try {
+            change.run();
+        } finally {
+            prefabOverrideSuppressionDepth--;
         }
     }
 
@@ -236,10 +248,12 @@ public class GameObject {
 
     public void setWidth(int width) {
         this.width = width;
+        notifyOverride("width");
     }
 
     public void setHeight(int height) {
         this.height = height;
+        notifyOverride("height");
     }
 
     public double getRotation() {
