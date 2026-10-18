@@ -2,6 +2,12 @@ package com.ignis.mcp;
 
 import javafx.application.Platform;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -10,10 +16,16 @@ import java.util.function.Supplier;
  */
 public final class IgnisMcpBridge {
 
+    private static final long FX_QUEUE_TIMEOUT_MILLIS = 10_000;
+
+    private enum DispatchState { QUEUED, RUNNING, CANCELED, COMPLETED }
+
     private IgnisMcpBridge() {}
 
     /**
-     * Executa uma acao na thread principal do JavaFX e aguarda o seu retorno de forma sincrona.
+     * Executa uma acao na thread principal do JavaFX e aguarda o resultado.
+     * O prazo vale apenas para entrar na fila: apos iniciar, aguarda a conclusao
+     * para nao relatar timeout e depois aplicar uma mutacao tardia.
      *
      * @param action Acao a ser executada na thread de UI.
      * @param <T> Tipo de retorno esperado.
@@ -21,28 +33,71 @@ public final class IgnisMcpBridge {
      * @throws Exception Se ocorrer um erro durante a execucao na thread do JavaFX.
      */
     public static <T> T runOnFxThread(Supplier<T> action) throws Exception {
-        if (Platform.isFxApplicationThread()) {
+        return runOnFxThread(action, Platform::isFxApplicationThread,
+                Platform::runLater, FX_QUEUE_TIMEOUT_MILLIS);
+    }
+
+    static <T> T runOnFxThread(Supplier<T> action, BooleanSupplier onFxThread,
+            Consumer<Runnable> schedule, long queueTimeoutMillis) throws Exception {
+        if (queueTimeoutMillis <= 0) throw new IllegalArgumentException("queueTimeoutMillis must be positive");
+        if (onFxThread.getAsBoolean()) {
             return action.get();
         }
 
         CompletableFuture<T> future = new CompletableFuture<>();
-        Platform.runLater(() -> {
+        AtomicReference<DispatchState> state = new AtomicReference<>(DispatchState.QUEUED);
+        schedule.accept(() -> {
+            if (!state.compareAndSet(DispatchState.QUEUED, DispatchState.RUNNING)) return;
             try {
                 future.complete(action.get());
             } catch (Throwable t) {
                 future.completeExceptionally(t);
+            } finally {
+                state.set(DispatchState.COMPLETED);
             }
         });
 
-        // Aguarda a conclusao e trata possiveis excecoes
         try {
-            return future.get();
-        } catch (Exception e) {
-            if (e.getCause() instanceof Exception) {
-                throw (Exception) e.getCause();
+            return future.get(queueTimeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            if (state.compareAndSet(DispatchState.QUEUED, DispatchState.CANCELED)) {
+                throw new TimeoutException("JavaFX did not start the MCP action within "
+                        + queueTimeoutMillis + " ms");
             }
-            throw new RuntimeException("Erro na execucao da thread JavaFX: " + e.getMessage(), e);
+            return waitForStartedAction(future);
+        } catch (InterruptedException interruption) {
+            if (state.compareAndSet(DispatchState.QUEUED, DispatchState.CANCELED)) {
+                Thread.currentThread().interrupt();
+                throw interruption;
+            }
+            Thread.currentThread().interrupt();
+            return waitForStartedAction(future);
+        } catch (ExecutionException failure) {
+            throw unwrap(failure);
         }
+    }
+
+    private static <T> T waitForStartedAction(CompletableFuture<T> future) throws Exception {
+        boolean interrupted = Thread.interrupted();
+        try {
+            while (true) {
+                try {
+                    return future.get();
+                } catch (InterruptedException interruption) {
+                    interrupted = true;
+                } catch (ExecutionException failure) {
+                    throw unwrap(failure);
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private static Exception unwrap(ExecutionException failure) {
+        Throwable cause = failure.getCause();
+        if (cause instanceof Exception exception) return exception;
+        return new RuntimeException("Erro na execucao da thread JavaFX", cause);
     }
 
     /**
