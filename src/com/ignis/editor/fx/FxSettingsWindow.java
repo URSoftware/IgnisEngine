@@ -165,7 +165,13 @@ public class FxSettingsWindow extends Stage {
 
         Spinner<Integer> interval = new Spinner<>(5, 600, EditorPrefs.getAutoSaveIntervalSeconds(), 5);
         interval.setEditable(true);
-        interval.valueProperty().addListener((o, a, b) -> EditorPrefs.setAutoSaveIntervalSeconds(b));
+        interval.valueProperty().addListener((o, a, b) -> {
+            if (b != null) {
+                EditorPrefs.setAutoSaveIntervalSeconds(b);
+                IgnisEditorApp app = IgnisEditorApp.getInstance();
+                if (app != null) app.rescheduleAutoSaveTimer();
+            }
+        });
 
         CheckBox rememberLayout = new CheckBox("Lembrar tamanho/posicao da janela e divisores");
         rememberLayout.setSelected(EditorPrefs.isRememberLayout());
@@ -417,6 +423,89 @@ public class FxSettingsWindow extends Stage {
         nvidiaKey.setPromptText("Chave da API NVIDIA (build.nvidia.com)");
         nvidiaKey.textProperty().addListener((o, a, b) -> EditorPrefs.setNvidiaApiKey(b));
 
+        ComboBox<String> nvidiaModel = new ComboBox<>();
+        nvidiaModel.setEditable(true);
+        for (com.ignis.editor.NvidiaProvider.ModelInfo m : com.ignis.editor.NvidiaProvider.CODING_MODELS) {
+            nvidiaModel.getItems().add(m.id);
+        }
+        String currentNvidiaModel = EditorPrefs.getNvidiaModel();
+        if (!nvidiaModel.getItems().contains(currentNvidiaModel)) {
+            nvidiaModel.getItems().add(0, currentNvidiaModel);
+        }
+        nvidiaModel.setValue(currentNvidiaModel);
+        nvidiaModel.valueProperty().addListener((o, a, b) -> {
+            if (b != null && !b.trim().isEmpty()) EditorPrefs.setNvidiaModel(b.trim());
+        });
+        if (nvidiaModel.getEditor() != null) {
+            nvidiaModel.getEditor().focusedProperty().addListener((o, was, now) -> {
+                if (!now) {
+                    String txt = nvidiaModel.getEditor().getText();
+                    if (txt != null && !txt.trim().isEmpty()) EditorPrefs.setNvidiaModel(txt.trim());
+                }
+            });
+        }
+
+        Label nvidiaTestStatus = new Label("");
+        nvidiaTestStatus.getStyleClass().add("field-label");
+        nvidiaTestStatus.setWrapText(true);
+
+        Button refreshModelsBtn = new Button("Atualizar modelos");
+        refreshModelsBtn.setOnAction(e -> {
+            String key = nvidiaKey.getText();
+            refreshModelsBtn.setDisable(true);
+            nvidiaTestStatus.setText("Consultando modelos na NVIDIA NIM...");
+            Thread t = new Thread(() -> {
+                try {
+                    List<String> ids = new com.ignis.editor.NvidiaProvider().listAvailableModels(key);
+                    javafx.application.Platform.runLater(() -> {
+                        String prev = nvidiaModel.getEditor() != null ? nvidiaModel.getEditor().getText() : nvidiaModel.getValue();
+                        nvidiaModel.getItems().setAll(ids);
+                        if (prev != null && !prev.isEmpty()) nvidiaModel.setValue(prev);
+                        nvidiaTestStatus.setText("Modelos carregados: " + ids.size() + " disponiveis.");
+                        refreshModelsBtn.setDisable(false);
+                    });
+                } catch (Exception ex) {
+                    javafx.application.Platform.runLater(() -> {
+                        nvidiaTestStatus.setText("Erro ao listar modelos: " + ex.getMessage());
+                        refreshModelsBtn.setDisable(false);
+                    });
+                }
+            }, "IgnisNvidiaModelsFetch");
+            t.setDaemon(true);
+            t.start();
+        });
+
+        Button testNvidiaBtn = new Button("Testar conexao");
+        testNvidiaBtn.setOnAction(e -> {
+            String key = nvidiaKey.getText();
+            String mod = nvidiaModel.getEditor() != null ? nvidiaModel.getEditor().getText().trim() : nvidiaModel.getValue();
+            if (mod == null || mod.isEmpty()) mod = EditorPrefs.getNvidiaModel();
+            final String chosenModel = mod;
+            testNvidiaBtn.setDisable(true);
+            nvidiaTestStatus.setText("Testando " + chosenModel + "...");
+            long started = System.currentTimeMillis();
+            Thread t = new Thread(() -> {
+                try {
+                    String reply = new com.ignis.editor.NvidiaProvider().callChat(
+                            key, chosenModel, null,
+                            java.util.Collections.singletonList(new com.ignis.editor.NvidiaProvider.ChatMessage("user", "Responda apenas OK")));
+                    long ms = System.currentTimeMillis() - started;
+                    javafx.application.Platform.runLater(() -> {
+                        String preview = reply.length() > 60 ? reply.substring(0, 60) + "..." : reply;
+                        nvidiaTestStatus.setText("Conectado (" + ms + " ms): " + preview);
+                        testNvidiaBtn.setDisable(false);
+                    });
+                } catch (Exception ex) {
+                    javafx.application.Platform.runLater(() -> {
+                        nvidiaTestStatus.setText("Falha na conexao: " + ex.getMessage());
+                        testNvidiaBtn.setDisable(false);
+                    });
+                }
+            }, "IgnisNvidiaPing");
+            t.setDaemon(true);
+            t.start();
+        });
+
         CheckBox aiTools = new CheckBox("Permitir que o agente use as ferramentas do MCP (function-calling)");
         aiTools.setSelected(EditorPrefs.isAiToolsEnabled());
         aiTools.selectedProperty().addListener((o, a, b) -> EditorPrefs.setAiToolsEnabled(b));
@@ -426,9 +515,12 @@ public class FxSettingsWindow extends Stage {
                 labeledRow("Provedor ativo", provider),
                 labeledRow("Chave Gemini", geminiKey),
                 labeledRow("Chave NVIDIA", nvidiaKey),
+                labeledRow("Modelo NVIDIA NIM", nvidiaModel),
+                new HBox(8, testNvidiaBtn, refreshModelsBtn),
+                nvidiaTestStatus,
                 aiTools,
                 hint("Quando o MCP esta ativo e o function-calling ligado, o agente pode ler a arvore do projeto, "
-                        + "criar/editar scripts e compilar. Plano completo em doc/AGENTIC_AI_PLAN.md.")
+                        + "criar/editar scripts e compilar. Modelos recomendados: poolside/laguna-xs-2.1 e nvidia/nemotron-3.5-bolt-e4b.")
         );
         return box;
     }

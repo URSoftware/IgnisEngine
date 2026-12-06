@@ -163,24 +163,26 @@ public class TilemapRendererComponent extends Component {
         if (tilesToDraw > MAX_DRAW_TILES) return; // Proteção contra zoom-out extremo
 
         int perRow = tilesPerRow(tileset);
+        int imgW = tileset.getWidth();
+        int imgH = tileset.getHeight();
         for (int[] layer : layers) {
             for (int row = r0; row <= r1; row++) {
+                double wyTop = y - (double) row * tileH;
+                int dy1 = (int) Math.round(wyTop);
+                int dy2 = (int) Math.round(wyTop - tileH);
                 for (int col = c0; col <= c1; col++) {
                     int idx = layer[row * cols + col];
                     if (idx < 0) continue;
-                    int sx = (idx % perRow) * tileW;
-                    int sy = (idx / perRow) * tileH;
-                    BufferedImage tile = AssetResolver.loadImageRegion(tilesetPath, sx, sy, tileW, tileH);
-                    if (tile == null) continue;
+                    int sx1 = Math.max(0, Math.min((idx % perRow) * tileW, imgW - 1));
+                    int sy1 = Math.max(0, Math.min((idx / perRow) * tileH, imgH - 1));
+                    int sx2 = Math.min(imgW, sx1 + tileW);
+                    int sy2 = Math.min(imgH, sy1 + tileH);
 
-                    double wx = x + (double) col * tileW;
-                    double wyTop = y - (double) row * tileH;
-
-                    AffineTransform saved = g2d.getTransform();
-                    g2d.translate(wx, wyTop);
-                    g2d.scale(1, -1);
-                    g2d.drawImage(tile, 0, 0, tileW, tileH, null);
-                    g2d.setTransform(saved);
+                    int dx1 = (int) Math.round(x + (double) col * tileW);
+                    int dx2 = dx1 + tileW;
+                    // Draw directly with inverted destination Y (dy1..dy2) to avoid
+                    // per-tile AffineTransform allocations and per-tile AssetResolver lookups.
+                    g2d.drawImage(tileset, dx1, dy1, dx2, dy2, sx1, sy1, sx2, sy2, null);
                 }
             }
         }

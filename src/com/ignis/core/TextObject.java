@@ -36,6 +36,8 @@ public class TextObject extends GameObject {
     private boolean bold = false;
     private boolean italic = false;
     private TextAlign align = TextAlign.LEFT;
+    private transient Font cachedFont;
+    private transient String[] cachedLines = new String[] {"Texto"};
 
     // Buffer minusculo so para obter FontMetrics sem um componente AWT vivo — permite
     // dimensionar a caixa em runtime headless/teste (sem editor aberto).
@@ -76,8 +78,11 @@ public class TextObject extends GameObject {
     public void setAlign(TextAlign a) { this.align = (a != null) ? a : TextAlign.LEFT; }
 
     private Font buildFont() {
-        int style = (bold ? Font.BOLD : 0) | (italic ? Font.ITALIC : 0);
-        return new Font(fontFamily, style, fontSize);
+        if (cachedFont == null) {
+            int style = (bold ? Font.BOLD : 0) | (italic ? Font.ITALIC : 0);
+            cachedFont = new Font(fontFamily, style, fontSize);
+        }
+        return cachedFont;
     }
 
     /**
@@ -86,16 +91,17 @@ public class TextObject extends GameObject {
      * gizmos e culling coerentes com o que e desenhado.
      */
     private void recomputeBounds() {
+        cachedFont = null;
+        cachedLines = (text == null || text.isEmpty()) ? new String[] {""} : text.split("\n", -1);
         Graphics2D g = METRICS_IMG.createGraphics();
         try {
             FontMetrics fm = g.getFontMetrics(buildFont());
-            String[] lines = text.isEmpty() ? new String[] {""} : text.split("\n", -1);
             int maxW = 0;
-            for (String line : lines) {
+            for (String line : cachedLines) {
                 maxW = Math.max(maxW, fm.stringWidth(line));
             }
             this.width = Math.max(1, maxW);
-            this.height = Math.max(1, lines.length * fm.getHeight());
+            this.height = Math.max(1, cachedLines.length * fm.getHeight());
         } finally {
             g.dispose();
         }
@@ -131,7 +137,7 @@ public class TextObject extends GameObject {
         FontMetrics fm = g2d.getFontMetrics();
         g2d.setColor(color);
 
-        String[] lines = text.split("\n", -1);
+        String[] lines = (cachedLines != null) ? cachedLines : text.split("\n", -1);
         int lineH = fm.getHeight();
         int ascent = fm.getAscent();
         for (int i = 0; i < lines.length; i++) {

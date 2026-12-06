@@ -766,7 +766,7 @@ public class IgnisSampleCollisions {
      */
     private static double[] projectPolygon(double[][] vertices, int count, double axisX, double axisY) {
         double min = Double.MAX_VALUE;
-        double max = Double.MIN_VALUE;
+        double max = -Double.MAX_VALUE;
         
         for (int i = 0; i < count; i++) {
             double proj = vertices[0][i] * axisX + vertices[1][i] * axisY;

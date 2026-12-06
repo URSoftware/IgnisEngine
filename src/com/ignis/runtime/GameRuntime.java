@@ -15,6 +15,8 @@ import javax.swing.SwingUtilities;
 import java.awt.Dimension;
 import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -196,6 +198,21 @@ public class GameRuntime {
         }
 
         frame.setVisible(true);
+        game.addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                if (game.routeUiKeyPressed(e)) {
+                    e.consume();
+                }
+            }
+
+            @Override
+            public void keyTyped(KeyEvent e) {
+                if (game.routeUiKeyTyped(e)) {
+                    e.consume();
+                }
+            }
+        });
         game.requestFocusInWindow();
 
         // Start simulation: compiles scripts, initializes them and enters PLAYING state

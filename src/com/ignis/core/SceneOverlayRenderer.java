@@ -19,6 +19,14 @@ import java.awt.image.BufferedImage;
  */
 final class SceneOverlayRenderer {
 
+    private static final Color WORLD_PAINT_GRID_COLOR = new Color(255, 255, 255, 40);
+    private static final Color WORLD_BARRIER_FILL = new Color(220, 60, 60, 90);
+    private static final Color WORLD_BARRIER_BORDER = new Color(220, 60, 60, 160);
+    private static final Color WORLD_BOUNDS_COLOR = new Color(80, 170, 255, 220);
+    private static final BasicStroke WORLD_BOUNDS_STROKE = new BasicStroke(2f);
+    private static final Font ALERT_FONT = new Font("Courier New", Font.BOLD, 14);
+    private static final float[] LIGHT_FRACTIONS = new float[] {0f, 1f};
+
     private final Game game;
 
     // Buffer da mascara de iluminacao, reaproveitado entre frames (Fase D 3.11).
@@ -114,7 +122,7 @@ final class SceneOverlayRenderer {
         int r0 = game.getWorld().cellRow(vis[1]) - 1, r1 = game.getWorld().cellRow(vis[3]) + 1;
         // Limite de seguranca para nao desenhar milhares de linhas em zoom-out extremo.
         if ((long) (c1 - c0) * (r1 - r0) > 20000) return;
-        g2d.setColor(new Color(255, 255, 255, 40));
+        g2d.setColor(WORLD_PAINT_GRID_COLOR);
         g2d.setStroke(new BasicStroke((float) Math.max(0.5, game.editorWorldPerPixel())));
         for (int c = c0; c <= c1; c++) {
             int x = c * cs;
@@ -147,17 +155,17 @@ final class SceneOverlayRenderer {
                 for (int r = r0; r <= r1; r++) {
                     if (!game.getWorld().isCellBlocked(c, r)) continue;
                     int cx = c * cs, cy = r * cs;
-                    g2d.setColor(new Color(220, 60, 60, 90));
+                    g2d.setColor(WORLD_BARRIER_FILL);
                     g2d.fillRect(cx, cy, cs, cs);
-                    g2d.setColor(border);
+                    g2d.setColor(WORLD_BARRIER_BORDER);
                     g2d.drawRect(cx, cy, cs, cs);
                 }
             }
         }
         // Limites do mapa: contorno azul-claro.
         if (game.getWorld().hasBounds()) {
-            g2d.setColor(new Color(80, 170, 255, 220));
-            g2d.setStroke(new java.awt.BasicStroke(2f));
+            g2d.setColor(WORLD_BOUNDS_COLOR);
+            g2d.setStroke(WORLD_BOUNDS_STROKE);
             int bx = (int) game.getWorld().getMinX(), by = (int) game.getWorld().getMinY();
             int bw = (int) (game.getWorld().getMaxX() - game.getWorld().getMinX());
             int bh = (int) (game.getWorld().getMaxY() - game.getWorld().getMinY());
@@ -231,7 +239,7 @@ final class SceneOverlayRenderer {
                     int a0 = (int) (130 * inten); // forca do brilho no centro
                     java.awt.RadialGradientPaint glow = new java.awt.RadialGradientPaint(
                             new java.awt.geom.Point2D.Double(cx, cy), (float) r,
-                            new float[] {0f, 1f},
+                            LIGHT_FRACTIONS,
                             new Color[] {
                                 new Color(c.getRed(), c.getGreen(), c.getBlue(), a0),
                                 new Color(c.getRed(), c.getGreen(), c.getBlue(), 0)
@@ -254,8 +262,7 @@ final class SceneOverlayRenderer {
         java.util.List<Game.EditorAlert> alerts = game.getActiveAlerts();
         if (alerts.isEmpty()) return;
 
-        Font alertFont = new Font("Courier New", Font.BOLD, 14);
-        g2d.setFont(alertFont);
+        g2d.setFont(ALERT_FONT);
 
         int x = 15;
         int y = 35;

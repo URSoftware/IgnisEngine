@@ -12,6 +12,7 @@ import java.awt.Cursor;
 import java.awt.MouseInfo;
 import java.awt.Point;
 import java.awt.image.BufferStrategy;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
@@ -586,6 +587,26 @@ public class Game extends Canvas {
     /** Roteia um movimento de mouse real para a UI (hover), so no Play. */
     public void routeUiMouseMove(MouseEvent e) {
         if (gameState == GameState.PLAYING) dispatchUiMove(e);
+    }
+
+    /** Roteia tecla pressionada para os CanvasComponents (por sortingOrder) e depois para o uiCanvas global. */
+    public boolean routeUiKeyPressed(KeyEvent e) {
+        if (gameState != GameState.PLAYING || e == null) return false;
+        java.util.List<CanvasComponent> ccs = getCanvasComponents();
+        for (int i = ccs.size() - 1; i >= 0; i--) {
+            if (ccs.get(i).processKeyPressed(e)) return true;
+        }
+        return uiCanvas != null && uiCanvas.isVisible() && uiCanvas.processKeyPressed(e);
+    }
+
+    /** Roteia caractere digitado para os CanvasComponents (por sortingOrder) e depois para o uiCanvas global. */
+    public boolean routeUiKeyTyped(KeyEvent e) {
+        if (gameState != GameState.PLAYING || e == null) return false;
+        java.util.List<CanvasComponent> ccs = getCanvasComponents();
+        for (int i = ccs.size() - 1; i >= 0; i--) {
+            if (ccs.get(i).processKeyTyped(e)) return true;
+        }
+        return uiCanvas != null && uiCanvas.isVisible() && uiCanvas.processKeyTyped(e);
     }
 
     /**

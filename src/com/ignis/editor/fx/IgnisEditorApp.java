@@ -109,6 +109,13 @@ public class IgnisEditorApp extends Application {
      Menu recentMenu;
     private boolean projectDirty = false;
     private javafx.animation.Timeline projectAutoSaveTimer;
+    private final java.util.concurrent.atomic.AtomicBoolean saveInProgress = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.ExecutorService saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "IgnisAutoSave");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile long lastViewportInteractionNanos = 0L;
     Button playButton;
     Button stopButton;
     boolean playing = false;
@@ -188,6 +195,7 @@ public class IgnisEditorApp extends Application {
         // Defaults de viewport persistidos nas Configuracoes (1a execucao mantem o
         // default atual do Game, pois passa o valor corrente como fallback).
         game.setShowGrid(EditorPrefs.getGridVisible(game.isShowGrid()));
+        game.setSnapToGrid(EditorPrefs.getSnapToGrid(game.isSnapToGrid()));
         game.setGridSize(EditorPrefs.getGridSize(game.getGridSize()));
         game.setShowColliders(EditorPrefs.getShowColliders(game.isShowColliders()));
 
@@ -1038,10 +1046,20 @@ public class IgnisEditorApp extends Application {
      void openNotes() {
         if (!requireProject()) return;
         try {
-            FxNotesWindow notes = new FxNotesWindow(projectFolder, null);
+            com.ignis.editor.AIIntegration ai = new com.ignis.editor.AIIntegration(projectFolder);
+            FxNotesWindow notes = new FxNotesWindow(projectFolder, ai);
             notes.show();
         } catch (Exception ex) {
             new Alert(Alert.AlertType.ERROR, "Falha ao abrir Sistema de Notas:\n" + ex.getMessage()).showAndWait();
+        }
+    }
+
+     void openAiAssistant() {
+        try {
+            FxAiAssistantWindow win = new FxAiAssistantWindow(primaryStage, projectFolder);
+            win.show();
+        } catch (Exception ex) {
+            new Alert(Alert.AlertType.ERROR, "Falha ao abrir Assistente IA:\n" + ex.getMessage()).showAndWait();
         }
     }
 
@@ -1286,6 +1304,7 @@ public class IgnisEditorApp extends Application {
         // selecao/drag do editor; ele e tratado so em setOnContextMenuRequested. O Input
         // (estado para scripts em Play) continua recebendo todos os botoes.
         canvas.setOnMousePressed(e -> {
+            lastViewportInteractionNanos = System.nanoTime();
             canvas.requestFocus();
             java.awt.event.MouseEvent awtEvent = buildAwtMouseEvent(e, java.awt.event.MouseEvent.MOUSE_PRESSED);
             com.ignis.core.Input.getInstance().mousePressed(awtEvent);
@@ -1339,6 +1358,7 @@ public class IgnisEditorApp extends Application {
             broadcastCollabCursor(e.getX(), e.getY());
         });
         canvas.setOnMouseDragged(e -> {
+            lastViewportInteractionNanos = System.nanoTime();
             java.awt.event.MouseEvent awtEvent = buildAwtMouseEvent(e, java.awt.event.MouseEvent.MOUSE_DRAGGED);
             com.ignis.core.Input.getInstance().mouseDragged(awtEvent);
             if (e.getButton() != javafx.scene.input.MouseButton.SECONDARY) game.dispatchEvent(awtEvent);
@@ -1346,6 +1366,7 @@ public class IgnisEditorApp extends Application {
         });
 
         canvas.setOnScroll(e -> {
+            lastViewportInteractionNanos = System.nanoTime();
             double deltaY = e.getDeltaY();
             if (deltaY != 0) {
                 double factor = deltaY > 0 ? 1.15 : 0.85;
@@ -1375,10 +1396,10 @@ public class IgnisEditorApp extends Application {
         canvas.setOnKeyPressed(e -> {
             if (!playing) return;
             int vk = toAwtKeyCode(e.getCode());
-            java.awt.event.KeyEvent awt = buildAwtKeyEvent(java.awt.event.KeyEvent.KEY_PRESSED, vk);
-            // A UI da cena tem prioridade no Play (foco/navegacao por teclado — item 12).
-            com.ignis.core.ui.UICanvas ui = game.getUICanvas();
-            if (ui != null && ui.isVisible() && ui.processKeyPressed(awt)) {
+            int mods = buildAwtModifiers(e);
+            java.awt.event.KeyEvent awt = buildAwtKeyEvent(java.awt.event.KeyEvent.KEY_PRESSED, vk, mods);
+            // A UI persistente (CanvasComponent) e o uiCanvas global tem prioridade no Play.
+            if (game.routeUiKeyPressed(awt)) {
                 e.consume();
                 return;
             }
@@ -1392,7 +1413,7 @@ public class IgnisEditorApp extends Application {
             int vk = toAwtKeyCode(e.getCode());
             if (vk != java.awt.event.KeyEvent.VK_UNDEFINED) {
                 com.ignis.core.Input.getInstance().keyReleased(
-                        buildAwtKeyEvent(java.awt.event.KeyEvent.KEY_RELEASED, vk));
+                        buildAwtKeyEvent(java.awt.event.KeyEvent.KEY_RELEASED, vk, buildAwtModifiers(e)));
                 e.consume();
             }
         });
@@ -1400,9 +1421,7 @@ public class IgnisEditorApp extends Application {
             if (!playing) return;
             String ch = e.getCharacter();
             if (ch == null || ch.isEmpty()) return;
-            com.ignis.core.ui.UICanvas ui = game.getUICanvas();
-            if (ui != null && ui.isVisible()
-                    && ui.processKeyTyped(buildAwtKeyTypedEvent(ch.charAt(0)))) {
+            if (game.routeUiKeyTyped(buildAwtKeyTypedEvent(ch.charAt(0)))) {
                 e.consume();
             }
         });
@@ -1426,8 +1445,16 @@ public class IgnisEditorApp extends Application {
         }
     }
 
-    private java.awt.event.KeyEvent buildAwtKeyEvent(int id, int vk) {
-        return new java.awt.event.KeyEvent(awtEventSource, id, System.currentTimeMillis(), 0,
+    private static int buildAwtModifiers(javafx.scene.input.KeyEvent e) {
+        int mods = 0;
+        if (e.isShiftDown()) mods |= java.awt.event.InputEvent.SHIFT_DOWN_MASK;
+        if (e.isControlDown()) mods |= java.awt.event.InputEvent.CTRL_DOWN_MASK;
+        if (e.isAltDown()) mods |= java.awt.event.InputEvent.ALT_DOWN_MASK;
+        return mods;
+    }
+
+    private java.awt.event.KeyEvent buildAwtKeyEvent(int id, int vk, int mods) {
+        return new java.awt.event.KeyEvent(awtEventSource, id, System.currentTimeMillis(), mods,
                 vk, java.awt.event.KeyEvent.CHAR_UNDEFINED);
     }
 
@@ -1465,6 +1492,23 @@ public class IgnisEditorApp extends Application {
             case ESCAPE:     return java.awt.event.KeyEvent.VK_ESCAPE;
             case TAB:        return java.awt.event.KeyEvent.VK_TAB;
             case BACK_SPACE: return java.awt.event.KeyEvent.VK_BACK_SPACE;
+            case DELETE:     return java.awt.event.KeyEvent.VK_DELETE;
+            case HOME:       return java.awt.event.KeyEvent.VK_HOME;
+            case END:        return java.awt.event.KeyEvent.VK_END;
+            case PAGE_UP:    return java.awt.event.KeyEvent.VK_PAGE_UP;
+            case PAGE_DOWN:  return java.awt.event.KeyEvent.VK_PAGE_DOWN;
+            case F1:         return java.awt.event.KeyEvent.VK_F1;
+            case F2:         return java.awt.event.KeyEvent.VK_F2;
+            case F3:         return java.awt.event.KeyEvent.VK_F3;
+            case F4:         return java.awt.event.KeyEvent.VK_F4;
+            case F5:         return java.awt.event.KeyEvent.VK_F5;
+            case F6:         return java.awt.event.KeyEvent.VK_F6;
+            case F7:         return java.awt.event.KeyEvent.VK_F7;
+            case F8:         return java.awt.event.KeyEvent.VK_F8;
+            case F9:         return java.awt.event.KeyEvent.VK_F9;
+            case F10:        return java.awt.event.KeyEvent.VK_F10;
+            case F11:        return java.awt.event.KeyEvent.VK_F11;
+            case F12:        return java.awt.event.KeyEvent.VK_F12;
             case SHIFT:      return java.awt.event.KeyEvent.VK_SHIFT;
             case CONTROL:    return java.awt.event.KeyEvent.VK_CONTROL;
             case ALT:        return java.awt.event.KeyEvent.VK_ALT;
@@ -2105,6 +2149,14 @@ public class IgnisEditorApp extends Application {
         // Pintura de tiles (TILE_PAINT): marca o projeto sujo ao fim de cada traco.
         game.setTilePaintDirtyHook(this::markProjectDirty);
 
+        rescheduleAutoSaveTimer();
+    }
+
+    /** Reconfigura o intervalo do Auto Save quando alterado em Configuracoes. */
+    void rescheduleAutoSaveTimer() {
+        if (projectAutoSaveTimer != null) {
+            projectAutoSaveTimer.stop();
+        }
         projectAutoSaveTimer = new javafx.animation.Timeline(new javafx.animation.KeyFrame(
                 javafx.util.Duration.seconds(EditorPrefs.getAutoSaveIntervalSeconds()), e -> {
             if (EditorPrefs.isAutoSave() && currentProject != null && currentIgnisFile != null
@@ -2132,19 +2184,32 @@ public class IgnisEditorApp extends Application {
         markProjectDirty();
     }
 
-    // Salvamento usado pelo Auto Save: nunca abre Alert modal (uma falha persistente de
-    // gravacao geraria um dialogo a cada intervalo). Erros vao so para a barra de status.
+    // Salvamento usado pelo Auto Save: nunca abre Alert modal e empacota o ZIP fora da FX thread.
     private void saveProjectSilently() {
         if (currentProject == null || currentIgnisFile == null) return;
         if (playing) return;
         if (isCollabSessionProject()) return; // copia temporaria: o host e quem salva
+        if (!saveInProgress.compareAndSet(false, true)) return;
         try {
             syncEntitiesToScene();
-            IgnisProjectIO.save(currentProject, currentIgnisFile);
-            if (currentProject.getProjectFile() != null) currentIgnisFile = currentProject.getProjectFile();
-            projectDirty = false;
-            setStatus("Auto-saved: " + currentProject.getProjectName());
+            final Project projectSnapshot = currentProject;
+            final File targetIgnis = currentIgnisFile;
+            saveExecutor.submit(() -> {
+                try {
+                    IgnisProjectIO.save(projectSnapshot, targetIgnis);
+                    Platform.runLater(() -> {
+                        if (projectSnapshot.getProjectFile() != null) currentIgnisFile = projectSnapshot.getProjectFile();
+                        projectDirty = false;
+                        setStatus("Auto-saved: " + projectSnapshot.getProjectName());
+                    });
+                } catch (Exception ex) {
+                    Platform.runLater(() -> setStatus("Auto-save falhou: " + ex.getMessage()));
+                } finally {
+                    saveInProgress.set(false);
+                }
+            });
         } catch (Exception ex) {
+            saveInProgress.set(false);
             setStatus("Auto-save falhou: " + ex.getMessage());
         }
     }
@@ -3537,13 +3602,21 @@ public class IgnisEditorApp extends Application {
     private void startRenderBridge(Canvas canvas) {
         AnimationTimer timer = new AnimationTimer() {
             private static final long EDITOR_UI_REFRESH_NANOS = 100_000_000L;
+            private static final long IDLE_EDIT_FRAME_NANOS = 33_000_000L;
             private BufferedImage buffer;
             private WritableImage fxImage;
             private long lastPreviewNanos = 0;
             private long lastEditorUiRefreshNanos = 0;
+            private long lastRenderNanos = 0;
 
             @Override
             public void handle(long now) {
+                boolean activeInteraction = playing || (now - lastViewportInteractionNanos) < 250_000_000L;
+                if (!activeInteraction && (now - lastRenderNanos) < IDLE_EDIT_FRAME_NANOS) {
+                    return;
+                }
+                lastRenderNanos = now;
+
                 int w = (int) Math.floor(canvas.getWidth());
                 int h = (int) Math.floor(canvas.getHeight());
                 if (w <= 0 || h <= 0) return;

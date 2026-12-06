@@ -22,6 +22,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
@@ -54,6 +58,8 @@ public final class FxConsolePanel extends VBox {
     private PrintStream originalOut;
     private PrintStream originalErr;
     private boolean capturing;
+    private final ConcurrentLinkedQueue<Entry> pendingEntries = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
 
     private static final class Entry {
         final Level level;
@@ -196,16 +202,29 @@ public final class FxConsolePanel extends VBox {
 
     private void appendOnFx(Level level, String line) {
         if (line == null || line.isEmpty()) return;
-        Platform.runLater(() -> add(new Entry(level, line)));
+        pendingEntries.add(new Entry(level, line));
+        if (flushScheduled.compareAndSet(false, true)) {
+            Platform.runLater(this::flushPending);
+        }
     }
 
-    private void add(Entry e) {
-        entries.add(e);
+    private void flushPending() {
+        flushScheduled.set(false);
+        List<Entry> batch = new ArrayList<>();
+        Entry next;
+        while ((next = pendingEntries.poll()) != null) {
+            batch.add(next);
+        }
+        if (batch.isEmpty()) return;
+        entries.addAll(batch);
         int over = entries.size() - MAX_LINES;
         if (over > 0) entries.remove(0, over);
         updateCounter();
         if (autoScroll.isSelected() && !filtered.isEmpty()) {
             list.scrollTo(filtered.size() - 1);
+        }
+        if (!pendingEntries.isEmpty() && flushScheduled.compareAndSet(false, true)) {
+            Platform.runLater(this::flushPending);
         }
     }
 

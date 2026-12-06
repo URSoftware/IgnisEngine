@@ -209,6 +209,13 @@ public class FxCodeEditor extends Stage {
         , Pattern.DOTALL
     );
 
+    private static final Pattern FIELD_PATTERN = Pattern.compile(
+            "\\b(?:private|public|protected|static|final)?\\s+[a-zA-Z0-9_<>]+\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?:=|;)");
+    private static final Pattern LOCAL_VAR_PATTERN = Pattern.compile(
+            "\\b(?:int|float|double|boolean|String|char|var|GameObject|Vector2)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?:=|;)");
+    private static final Pattern METHOD_PATTERN = Pattern.compile(
+            "\\b(?:public|private|protected|static|void|int|float|double|boolean|String)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\(([^)]*)\\)");
+
     private final Object editor;
     private final ScriptManager scriptManager;
     private final String scriptName;
@@ -241,7 +248,7 @@ public class FxCodeEditor extends Stage {
         setTitle("Script Editor - " + scriptName);
         setWidth(800);
         setHeight(600);
-        setAlwaysOnTop(true);
+        setAlwaysOnTop(false);
 
         try {
             File iconFile = new File("Icons/IconeIgnis.png");
@@ -281,10 +288,22 @@ public class FxCodeEditor extends Stage {
             }
         });
 
+        Button aiAssistBtn = new Button("Assistente IA");
+        aiAssistBtn.getStyleClass().add("btn-theme-action");
+        aiAssistBtn.setOnAction(e -> openAiAssistant());
+
+        ToggleButton pinTopBtn = new ToggleButton("Fixar no topo");
+        pinTopBtn.getStyleClass().add("btn-autocomplete");
+        pinTopBtn.setSelected(false);
+        pinTopBtn.setOnAction(e -> setAlwaysOnTop(pinTopBtn.isSelected()));
+
+        Region toolbarSpacer = new Region();
+        HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
+
         // Auto-Complete, tema de sintaxe e importar/exportar tema foram movidos para
         // Configuracoes > Editor de Scripts (declutter da barra do editor). O editor
         // aplica o tema salvo ao abrir e le o estado do auto-complete do EditorPrefs.
-        toolbar.getItems().addAll(saveBtn, compileBtn, saveAndCompileBtn);
+        toolbar.getItems().addAll(saveBtn, compileBtn, saveAndCompileBtn, toolbarSpacer, aiAssistBtn, pinTopBtn);
         root.setTop(toolbar);
 
         // --- Code Area ---
@@ -784,48 +803,45 @@ public class FxCodeEditor extends Stage {
     }
 
     private List<String> getLocalVariablesAndFields() {
-        List<String> locals = new ArrayList<>();
+        Set<String> locals = new LinkedHashSet<>();
         String text = codeArea.getText();
 
         // Match fields
-        Pattern fieldPattern = Pattern.compile("\\b(?:private|public|protected|static|final)?\\s+[a-zA-Z0-9_<>]+\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?:=|;)");
-        Matcher matcher = fieldPattern.matcher(text);
+        Matcher matcher = FIELD_PATTERN.matcher(text);
         while (matcher.find()) {
             String name = matcher.group(1);
-            if (!locals.contains(name) && !KEYWORDS.contains(name)) {
+            if (!KEYWORDS.contains(name)) {
                 locals.add(name);
             }
         }
 
         // Match local variables
-        Pattern localVarPattern = Pattern.compile("\\b(?:int|float|double|boolean|String|char|var|GameObject|Vector2)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?:=|;)");
-        matcher = localVarPattern.matcher(text);
+        matcher = LOCAL_VAR_PATTERN.matcher(text);
         while (matcher.find()) {
             String name = matcher.group(1);
-            if (!locals.contains(name) && !KEYWORDS.contains(name)) {
+            if (!KEYWORDS.contains(name)) {
                 locals.add(name);
             }
         }
 
-        return locals;
+        return new ArrayList<>(locals);
     }
 
     private List<String> getLocalMethods() {
-        List<String> methods = new ArrayList<>();
+        Set<String> methods = new LinkedHashSet<>();
         String text = codeArea.getText();
 
-        Pattern methodPattern = Pattern.compile("\\b(?:public|private|protected|static|void|int|float|double|boolean|String)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\(([^)]*)\\)");
-        Matcher matcher = methodPattern.matcher(text);
+        Matcher matcher = METHOD_PATTERN.matcher(text);
         while (matcher.find()) {
             String methodName = matcher.group(1);
             String params = matcher.group(2).trim();
             String entry = methodName + "(" + (params.isEmpty() ? "" : params) + ")";
-            if (!methods.contains(entry) && !methodName.equals("if") && !methodName.equals("for") && !methodName.equals("while") && !methodName.equals("switch")) {
+            if (!methodName.equals("if") && !methodName.equals("for") && !methodName.equals("while") && !methodName.equals("switch")) {
                 methods.add(entry);
             }
         }
 
-        return methods;
+        return new ArrayList<>(methods);
     }
 
     private boolean autoSaveOn() {
@@ -921,22 +937,49 @@ public class FxCodeEditor extends Stage {
 
     public void compileScript() {
         File scriptFile = new File(scriptManager.getScriptsFolder(), scriptName + ".java");
-        if (scriptManager.compileScript(scriptFile)) {
-            statusLabel.setText(" ✓ Compilation successful");
-            statusLabel.setTextFill(Color.web("#64c864"));
-            if (editor != null) {
-                try {
-                    java.lang.reflect.Method method = editor.getClass().getDeclaredMethod("reloadAllScriptInstances");
-                    method.setAccessible(true);
-                    method.invoke(editor);
-                } catch (Exception ex) {
-                    com.ignis.core.IgnisLogger.error("[FxCodeEditor] Falha ao invocar acao do editor.", ex);
+        statusLabel.setText(" Compiling...");
+        statusLabel.setTextFill(Color.web("#d9a441"));
+        Thread compilerThread = new Thread(() -> {
+            boolean ok = scriptManager.compileScript(scriptFile);
+            Platform.runLater(() -> {
+                if (ok) {
+                    statusLabel.setText(" Compilation successful");
+                    statusLabel.setTextFill(Color.web("#64c864"));
+                    if (editor != null) {
+                        try {
+                            java.lang.reflect.Method method = editor.getClass().getDeclaredMethod("reloadAllScriptInstances");
+                            method.setAccessible(true);
+                            method.invoke(editor);
+                        } catch (Exception ex) {
+                            com.ignis.core.IgnisLogger.error("[FxCodeEditor] Falha ao invocar acao do editor.", ex);
+                        }
+                    }
+                } else {
+                    statusLabel.setText(" Compilation failed - check console");
+                    statusLabel.setTextFill(Color.web("#c86464"));
                 }
-            }
-        } else {
-            statusLabel.setText(" ✕ Compilation failed - check console");
-            statusLabel.setTextFill(Color.web("#c86464"));
-        }
+            });
+        }, "IgnisScriptCompile");
+        compilerThread.setDaemon(true);
+        compilerThread.start();
+    }
+
+    private void openAiAssistant() {
+        File projectFolder = scriptManager != null && scriptManager.getScriptsFolder() != null
+                ? scriptManager.getScriptsFolder().getParentFile() : null;
+        FxAiAssistantWindow win = new FxAiAssistantWindow(
+                this,
+                projectFolder,
+                scriptName,
+                () -> codeArea != null ? codeArea.getText() : "",
+                newCode -> Platform.runLater(() -> {
+                    if (codeArea != null && newCode != null) {
+                        codeArea.replaceText(newCode);
+                        modified = true;
+                    }
+                })
+        );
+        win.show();
     }
 
     public void closeEditor() {
@@ -1041,7 +1084,7 @@ public class FxCodeEditor extends Stage {
             "    -fx-fill: " + linenoFgHex + " !important;\n" +
             "    -fx-opacity: 1;\n" +
             "    -fx-font-family: 'Consolas';\n" +
-            "    -fx-font-size: 14px;\n" +
+            "    -fx-font-size: " + EditorPrefs.getCodeEditorFontSize() + "px;\n" +
             "}\n" +
             ".editor-root {\n" +
             "    -fx-background-color: " + bgHex + ";\n" +
@@ -1130,13 +1173,13 @@ public class FxCodeEditor extends Stage {
         }
 
         ghostLabel.setTextFill(Color.color(theme.foreground.getRed(), theme.foreground.getGreen(), theme.foreground.getBlue(), 0.55));
-        ghostLabel.setFont(Font.font("Consolas", 14));
+        ghostLabel.setFont(Font.font("Consolas", EditorPrefs.getCodeEditorFontSize()));
 
         highlightTimer.playFromStart();
     }
 
     private static String toCssColor(Color color) {
-        return String.format("rgba(%d, %d, %d, %.2f)",
+        return String.format(java.util.Locale.US, "rgba(%d, %d, %d, %.2f)",
                 (int) (color.getRed() * 255),
                 (int) (color.getGreen() * 255),
                 (int) (color.getBlue() * 255),
