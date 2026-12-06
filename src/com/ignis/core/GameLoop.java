@@ -142,10 +142,12 @@ final class GameLoop implements Runnable {
                     break;
                 }
 
+                // Render: independente do tick, limitado pelo fpsCap (0 = sem limite).
+                // Evita adquirir o lock de Game 60x/s quando o alvo nao esta displayable no editor JavaFX.
                 int cap = target.getFpsCap();
                 boolean renderDue = cap <= 0
                         || (now - lastRenderNanos) >= (1_000_000_000L / cap);
-                if (renderDue) {
+                if (renderDue && target.isRenderReady()) {
                     target.render();
                     lastRenderNanos = now;
                 } else {

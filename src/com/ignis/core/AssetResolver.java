@@ -61,13 +61,17 @@ public final class AssetResolver {
         return file;
     }
 
+    private static final long STAT_CHECK_INTERVAL_MS = 1000L;
+
     /** Cached, modification-aware image entry. */
     private static final class CachedImage {
         final long lastModified;
+        final long lastCheckedMs;
         final BufferedImage image;
 
-        CachedImage(long lastModified, BufferedImage image) {
+        CachedImage(long lastModified, long lastCheckedMs, BufferedImage image) {
             this.lastModified = lastModified;
+            this.lastCheckedMs = lastCheckedMs;
             this.image = image;
         }
     }
@@ -78,6 +82,7 @@ public final class AssetResolver {
     // caminho-absoluto + regiao, validado pelo lastModified do arquivo-base.
     // Compartilha a decodificacao do arquivo com o IMAGE_CACHE (loadImage).
     private static final Map<String, CachedImage> REGION_CACHE = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> LOGGED_MISSING_PATHS = ConcurrentHashMap.newKeySet();
 
     /**
      * Loads a sprite image for an asset path, sharing one decoded instance
@@ -92,26 +97,37 @@ public final class AssetResolver {
         if (file == null) {
             return null;
         }
+        String key = file.getAbsolutePath();
+        long now = System.currentTimeMillis();
+        CachedImage cached = IMAGE_CACHE.get(key);
+        if (cached != null && (now - cached.lastCheckedMs) < STAT_CHECK_INTERVAL_MS) {
+            return cached.image;
+        }
+
         if (!file.exists()) {
-            IgnisLogger.error("Sprite file not found: " + path);
-            IMAGE_CACHE.remove(file.getAbsolutePath());
+            if (LOGGED_MISSING_PATHS.add(key)) {
+                IgnisLogger.error("Sprite file not found: " + path);
+            }
+            IMAGE_CACHE.remove(key);
             return null;
         }
 
-        String key = file.getAbsolutePath();
+        LOGGED_MISSING_PATHS.remove(key);
         long modified = file.lastModified();
-        CachedImage cached = IMAGE_CACHE.get(key);
         if (cached != null && cached.lastModified == modified) {
+            IMAGE_CACHE.put(key, new CachedImage(modified, now, cached.image));
             return cached.image;
         }
 
         try {
             BufferedImage image = ImageIO.read(file);
             if (image == null) {
-                IgnisLogger.error("Unsupported image format: " + path);
+                if (LOGGED_MISSING_PATHS.add(key)) {
+                    IgnisLogger.error("Unsupported image format: " + path);
+                }
                 return null;
             }
-            IMAGE_CACHE.put(key, new CachedImage(modified, image));
+            IMAGE_CACHE.put(key, new CachedImage(modified, now, image));
             return image;
         } catch (Exception e) {
             IgnisLogger.error("Failed to load sprite: " + e.getMessage());
@@ -142,13 +158,19 @@ public final class AssetResolver {
             return base.getSubimage(x, y, w, h);
         }
         String key = file.getAbsolutePath() + "#" + x + "," + y + "," + w + "," + h;
-        long modified = file.lastModified();
+        long now = System.currentTimeMillis();
         CachedImage cached = REGION_CACHE.get(key);
+        if (cached != null && (now - cached.lastCheckedMs) < STAT_CHECK_INTERVAL_MS) {
+            return cached.image;
+        }
+        CachedImage baseCached = IMAGE_CACHE.get(file.getAbsolutePath());
+        long modified = (baseCached != null) ? baseCached.lastModified : file.lastModified();
         if (cached != null && cached.lastModified == modified) {
+            REGION_CACHE.put(key, new CachedImage(modified, now, cached.image));
             return cached.image;
         }
         BufferedImage sub = base.getSubimage(x, y, w, h);
-        REGION_CACHE.put(key, new CachedImage(modified, sub));
+        REGION_CACHE.put(key, new CachedImage(modified, now, sub));
         return sub;
     }
 
@@ -156,6 +178,7 @@ public final class AssetResolver {
     public static void clearImageCache() {
         IMAGE_CACHE.clear();
         REGION_CACHE.clear();
+        LOGGED_MISSING_PATHS.clear();
     }
 
     /**

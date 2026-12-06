@@ -69,9 +69,11 @@ final class EditorMenuBuilder {
         miCommunity.setOnAction(e -> app.openCommunity());
         MenuItem miCode = new MenuItem("Editor de Codigo (Scripts)");
         miCode.setOnAction(e -> app.openCodeEditor());
+        MenuItem miAi = new MenuItem("Assistente IA (NVIDIA / Gemini)");
+        miAi.setOnAction(e -> app.openAiAssistant());
         MenuItem miBuild = new MenuItem("Build do Projeto");
         miBuild.setOnAction(e -> app.openBuildDialog());
-        tools.getItems().addAll(miAudio, miImage, miAnim, miNotes, miCommunity, miCode, miBuild);
+        tools.getItems().addAll(miAudio, miImage, miAnim, miNotes, miCommunity, miCode, miAi, miBuild);
 
         Menu view = new Menu("Visualizar");
         
@@ -107,7 +109,11 @@ final class EditorMenuBuilder {
         
         CheckMenuItem showCollidersItem = new CheckMenuItem("Show Colliders");
                 showCollidersItem.setSelected(app.game.isShowColliders());
-                showCollidersItem.setOnAction(e -> app.game.setShowColliders(showCollidersItem.isSelected()));
+                showCollidersItem.setOnAction(e -> {
+                    boolean val = showCollidersItem.isSelected();
+                    app.game.setShowColliders(val);
+                    EditorPrefs.setShowColliders(val);
+                });
 
                 CheckMenuItem showCameraBoundsItem = new CheckMenuItem("Mostrar Câmera (campo de visão)");
                 showCameraBoundsItem.setSelected(app.game.isShowCameraBounds());
@@ -116,12 +122,20 @@ final class EditorMenuBuilder {
                 CheckMenuItem showGridItem = new CheckMenuItem("Show Grid");
                 showGridItem.setSelected(app.game.isShowGrid());
                 showGridItem.setAccelerator(new KeyCodeCombination(KeyCode.G, KeyCombination.CONTROL_DOWN));
-                showGridItem.setOnAction(e -> app.game.setShowGrid(showGridItem.isSelected()));
+                showGridItem.setOnAction(e -> {
+                    boolean val = showGridItem.isSelected();
+                    app.game.setShowGrid(val);
+                    EditorPrefs.setGridVisible(val);
+                });
 
                 CheckMenuItem snapToGridItem = new CheckMenuItem("Snap to Grid");
                 snapToGridItem.setSelected(app.game.isSnapToGrid());
                 snapToGridItem.setAccelerator(new KeyCodeCombination(KeyCode.G, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN));
-                snapToGridItem.setOnAction(e -> app.game.setSnapToGrid(snapToGridItem.isSelected()));
+                snapToGridItem.setOnAction(e -> {
+                    boolean val = snapToGridItem.isSelected();
+                    app.game.setSnapToGrid(val);
+                    EditorPrefs.setSnapToGrid(val);
+                });
 
                 Menu gridSizeMenu = new Menu("Grid Size");
                 ToggleGroup gridSizeGroup = new ToggleGroup();
@@ -130,7 +144,10 @@ final class EditorMenuBuilder {
                     RadioMenuItem sizeItem = new RadioMenuItem(size + " px");
                     sizeItem.setToggleGroup(gridSizeGroup);
                     sizeItem.setSelected(app.game.getGridSize() == size);
-                    sizeItem.setOnAction(e -> app.game.setGridSize(size));
+                    sizeItem.setOnAction(e -> {
+                        app.game.setGridSize(size);
+                        EditorPrefs.setGridSize(size);
+                    });
                     gridSizeMenu.getItems().add(sizeItem);
                 }
 

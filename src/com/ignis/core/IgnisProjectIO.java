@@ -74,6 +74,10 @@ public class IgnisProjectIO {
          * @throws IOException In case of IO error
          */
         public static void save(Project project, File ignisFile) throws IOException {
+            save(project, ignisFile, false);
+        }
+
+        static void save(Project project, File ignisFile, boolean syncIdeConfig) throws IOException {
             if (ignisFile == null) {
                 throw new IllegalArgumentException("ignisFile cannot be null");
             }
@@ -106,7 +110,7 @@ public class IgnisProjectIO {
 
             // Create "project" folder inside the project folder
             File projectFolder = new File(projectMainFolder, PROJECT_FOLDER_NAME);
-            ensureProjectFolderStructure(projectFolder);
+            ensureProjectFolderStructure(projectFolder, syncIdeConfig);
 
             // Relative asset paths in scenes resolve against this folder
             AssetResolver.setProjectFolder(projectFolder);
@@ -131,7 +135,9 @@ public class IgnisProjectIO {
                     projectMainFolder.toPath(), projectName + ".", ".ignis.tmp").toFile();
             try {
                 try (FileOutputStream fos = new FileOutputStream(tempFile);
-                        ZipOutputStream zos = new ZipOutputStream(fos)) {
+                        BufferedOutputStream bos = new BufferedOutputStream(fos, 65536);
+                        ZipOutputStream zos = new ZipOutputStream(bos)) {
+                    zos.setLevel(Deflater.BEST_SPEED);
 
                     // 1. Save project.json
                     ZipEntry projectEntry = new ZipEntry(PROJECT_FILE);
@@ -157,6 +163,7 @@ public class IgnisProjectIO {
                     copyAssetsToZip(zos, assetsFolder, ASSETS_DIR);
 
                     zos.finish();
+                    bos.flush();
                     fos.flush();
                     // Garante alocacao fisica do ZIP antes da troca atomica.
                     fos.getFD().sync();
@@ -203,11 +210,13 @@ public class IgnisProjectIO {
         if (children == null) {
             return;
         }
-        byte[] buffer = new byte[8192];
+        byte[] buffer = new byte[16384];
         for (File child : children) {
             String childPath = zipPrefix + child.getName();
             if (child.isDirectory()) {
                 copyAssetsToZip(zos, child, childPath + "/");
+            } else if (isAlreadyCompressedAsset(child.getName())) {
+                writeStoredEntry(zos, child, childPath, buffer);
             } else {
                 zos.putNextEntry(new ZipEntry(childPath));
                 try (FileInputStream fis = new FileInputStream(child)) {
@@ -219,6 +228,39 @@ public class IgnisProjectIO {
                 zos.closeEntry();
             }
         }
+    }
+
+    private static boolean isAlreadyCompressedAsset(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".webp") || lower.endsWith(".ogg") || lower.endsWith(".mp3")
+                || lower.endsWith(".zip") || lower.endsWith(".jar");
+    }
+
+    private static void writeStoredEntry(ZipOutputStream zos, File file, String entryPath, byte[] buffer)
+            throws IOException {
+        CRC32 crc = new CRC32();
+        long size = 0;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            int read;
+            while ((read = fis.read(buffer)) != -1) {
+                crc.update(buffer, 0, read);
+                size += read;
+            }
+        }
+        ZipEntry entry = new ZipEntry(entryPath);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(size);
+        entry.setCompressedSize(size);
+        entry.setCrc(crc.getValue());
+        zos.putNextEntry(entry);
+        try (FileInputStream fis = new FileInputStream(file)) {
+            int read;
+            while ((read = fis.read(buffer)) != -1) {
+                zos.write(buffer, 0, read);
+            }
+        }
+        zos.closeEntry();
     }
 
     /**
@@ -258,6 +300,10 @@ public class IgnisProjectIO {
      *   data/         - Game data (configs, saves, dialogs, etc.)
      */
     public static void ensureProjectFolderStructure(File projectFolder) {
+        ensureProjectFolderStructure(projectFolder, true);
+    }
+
+    private static void ensureProjectFolderStructure(File projectFolder, boolean syncIdeConfig) {
         if (!projectFolder.exists()) {
             projectFolder.mkdirs();
         }
@@ -284,7 +330,11 @@ public class IgnisProjectIO {
                 folder.mkdirs();
             }
         }
-        setupIdeConfig(projectFolder);
+        File libsDir = new File(projectFolder, "libs");
+        File vscodeDir = new File(projectFolder, ".vscode");
+        if (syncIdeConfig || !libsDir.exists() || !vscodeDir.exists()) {
+            setupIdeConfig(projectFolder);
+        }
     }
 
     /**

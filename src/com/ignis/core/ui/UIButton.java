@@ -1,8 +1,12 @@
 package com.ignis.core.ui;
 
+import com.ignis.core.AssetResolver;
 import com.ignis.core.IgnisLogger;
 
 import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import javax.imageio.ImageIO;
 import org.json.JSONObject;
 
 /**
@@ -35,6 +39,20 @@ public class UIButton extends UIComponent {
     private Color disabledColor = new Color(50, 50, 50);
     private Color disabledTextColor = new Color(128, 128, 128);
     
+    /** Texturas dedicadas por estado (opcional, suporta 9-slice) */
+    private String normalImagePath;
+    private String hoverImagePath;
+    private String pressedImagePath;
+    private String disabledImagePath;
+    private transient BufferedImage normalImage;
+    private transient BufferedImage hoverImage;
+    private transient BufferedImage pressedImage;
+    private transient BufferedImage disabledImage;
+    private int sliceLeft = 0;
+    private int sliceRight = 0;
+    private int sliceTop = 0;
+    private int sliceBottom = 0;
+
     /** Ícone opcional (caminho ou nome) */
     private String iconPath;
     private transient Image iconImage;
@@ -88,24 +106,38 @@ public class UIButton extends UIComponent {
         // Determinar cor baseada no estado
         Color bgColor;
         Color txtColor = textColor;
-        
+        BufferedImage stateImage;
+
         if (!enabled) {
             bgColor = disabledColor;
             txtColor = disabledTextColor;
+            stateImage = firstNonNull(disabledImage, normalImage, null);
         } else if (pressed) {
             bgColor = pressedColor;
-        } else if (hovered) {
+            stateImage = firstNonNull(pressedImage, hoverImage, normalImage);
+        } else if (hovered || focused) {
             bgColor = hoverColor;
+            stateImage = firstNonNull(hoverImage, normalImage, null);
         } else {
             bgColor = normalColor;
+            stateImage = normalImage;
         }
-        
-        // Desenhar fundo
-        g.setColor(bgColor);
-        if (borderRadius > 0) {
-            g.fillRoundRect(0, 0, (int) width, (int) height, borderRadius, borderRadius);
+
+        // Desenhar fundo (sprite dedicado quando configurado, senao retangulo colorido)
+        if (stateImage != null) {
+            if (sliceLeft > 0 || sliceRight > 0 || sliceTop > 0 || sliceBottom > 0) {
+                UIImage.renderNineSlice(g, stateImage, (int) width, (int) height,
+                        sliceLeft, sliceRight, sliceTop, sliceBottom);
+            } else {
+                g.drawImage(stateImage, 0, 0, (int) width, (int) height, null);
+            }
         } else {
-            g.fillRect(0, 0, (int) width, (int) height);
+            g.setColor(bgColor);
+            if (borderRadius > 0) {
+                g.fillRoundRect(0, 0, (int) width, (int) height, borderRadius, borderRadius);
+            } else {
+                g.fillRect(0, 0, (int) width, (int) height);
+            }
         }
         
         // Desenhar borda
@@ -179,6 +211,56 @@ public class UIButton extends UIComponent {
 
     public String getActionData() { return actionData; }
     public void setActionData(String actionData) { this.actionData = actionData != null ? actionData : ""; }
+
+    /** Configura sprites dedicados para os estados normal, hover, pressed e disabled. */
+    public void setImageStates(String normal, String hover, String pressed, String disabled) {
+        this.normalImagePath = nonBlankOrNull(normal);
+        this.hoverImagePath = nonBlankOrNull(hover);
+        this.pressedImagePath = nonBlankOrNull(pressed);
+        this.disabledImagePath = nonBlankOrNull(disabled);
+        this.normalImage = loadStateImage(normalImagePath);
+        this.hoverImage = loadStateImage(hoverImagePath);
+        this.pressedImage = loadStateImage(pressedImagePath);
+        this.disabledImage = loadStateImage(disabledImagePath);
+    }
+
+    /** Define margens do 9-slice para renderizacao das texturas de estado. */
+    public void setNineSlice(int left, int right, int top, int bottom) {
+        this.sliceLeft = Math.max(0, left);
+        this.sliceRight = Math.max(0, right);
+        this.sliceTop = Math.max(0, top);
+        this.sliceBottom = Math.max(0, bottom);
+    }
+
+    public String getNormalImagePath() { return normalImagePath; }
+    public String getHoverImagePath() { return hoverImagePath; }
+    public String getPressedImagePath() { return pressedImagePath; }
+    public String getDisabledImagePath() { return disabledImagePath; }
+
+    private static String nonBlankOrNull(String path) {
+        return (path != null && !path.isBlank()) ? path : null;
+    }
+
+    private static BufferedImage firstNonNull(BufferedImage a, BufferedImage b, BufferedImage c) {
+        if (a != null) return a;
+        if (b != null) return b;
+        return c;
+    }
+
+    private static BufferedImage loadStateImage(String path) {
+        if (path == null) return null;
+        try {
+            File file = AssetResolver.resolve(path);
+            if (file == null || !file.exists()) {
+                IgnisLogger.warn("[UIButton] Textura nao encontrada: " + path);
+                return null;
+            }
+            return ImageIO.read(file);
+        } catch (Exception e) {
+            IgnisLogger.error("[UIButton] Erro ao carregar textura de botao: " + e.getMessage());
+            return null;
+        }
+    }
     
     /**
      * Define o esquema de cores do botão.
@@ -285,6 +367,16 @@ public class UIButton extends UIComponent {
         if (iconPath != null) json.put("iconPath", iconPath);
         json.put("iconSize", iconSize);
         if (actionData != null && !actionData.isEmpty()) json.put("actionData", actionData);
+        if (normalImagePath != null) json.put("normalImagePath", normalImagePath);
+        if (hoverImagePath != null) json.put("hoverImagePath", hoverImagePath);
+        if (pressedImagePath != null) json.put("pressedImagePath", pressedImagePath);
+        if (disabledImagePath != null) json.put("disabledImagePath", disabledImagePath);
+        if (sliceLeft > 0 || sliceRight > 0 || sliceTop > 0 || sliceBottom > 0) {
+            json.put("sliceLeft", sliceLeft);
+            json.put("sliceRight", sliceRight);
+            json.put("sliceTop", sliceTop);
+            json.put("sliceBottom", sliceBottom);
+        }
         return json;
     }
     
@@ -302,6 +394,18 @@ public class UIButton extends UIComponent {
         button.iconPath = json.optString("iconPath", null);
         button.iconSize = json.optInt("iconSize", 20);
         button.actionData = json.optString("actionData", "");
+        button.setNineSlice(
+                json.optInt("sliceLeft", 0),
+                json.optInt("sliceRight", 0),
+                json.optInt("sliceTop", 0),
+                json.optInt("sliceBottom", 0));
+        String nImg = json.optString("normalImagePath", "");
+        String hImg = json.optString("hoverImagePath", "");
+        String pImg = json.optString("pressedImagePath", "");
+        String dImg = json.optString("disabledImagePath", "");
+        if (!nImg.isEmpty() || !hImg.isEmpty() || !pImg.isEmpty() || !dImg.isEmpty()) {
+            button.setImageStates(nImg, hImg, pImg, dImg);
+        }
         if (button.iconPath != null) button.loadIcon();
         return button;
     }

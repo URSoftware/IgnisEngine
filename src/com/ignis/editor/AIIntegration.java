@@ -39,6 +39,7 @@ public class AIIntegration {
         
         // Register default providers
         providers.put("Gemini", new GeminiProvider());
+        providers.put("NVIDIA", new NvidiaProvider());
         
         // Skeletons for future providers
         providers.put("OpenAI", new AIServiceProvider() {
@@ -55,6 +56,64 @@ public class AIIntegration {
         });
         
         loadSettings();
+        syncWithEditorPrefs();
+    }
+
+    private void syncWithEditorPrefs() {
+        try {
+            String prefProvider = com.ignis.editor.fx.EditorPrefs.getAiProvider();
+            if (prefProvider != null && providers.containsKey(prefProvider)) {
+                this.activeProviderName = prefProvider;
+            }
+            String prefGemini = com.ignis.editor.fx.EditorPrefs.getGeminiApiKey();
+            if (prefGemini != null && !prefGemini.trim().isEmpty()) {
+                providerKeys.put("Gemini", prefGemini.trim());
+                this.apiKey = prefGemini.trim();
+            }
+            String prefNvidia = com.ignis.editor.fx.EditorPrefs.getNvidiaApiKey();
+            if (prefNvidia != null && !prefNvidia.trim().isEmpty()) {
+                providerKeys.put("NVIDIA", prefNvidia.trim());
+            }
+        } catch (Exception ignore) { /* best-effort */ }
+    }
+
+    /**
+     * Chama o assistente de programacao com provedor e modelo ativos configurados no EditorPrefs.
+     */
+    public String callCodingAssistant(String providerOverride, String modelOverride,
+                                      String systemPrompt, List<NvidiaProvider.ChatMessage> history) throws Exception {
+        syncWithEditorPrefs();
+        String chosenProvider = (providerOverride != null && providers.containsKey(providerOverride))
+                ? providerOverride : activeProviderName;
+        if (!checkRateLimit(chosenProvider)) {
+            throw new IllegalStateException("Aguarde alguns segundos antes de enviar outra requisicao.");
+        }
+        String key = getApiKeyFor(chosenProvider);
+        if (key == null || key.trim().isEmpty()) {
+            throw new IllegalArgumentException("Chave da API " + chosenProvider + " nao configurada em Configuracoes.");
+        }
+        if ("NVIDIA".equals(chosenProvider)) {
+            NvidiaProvider nvidia = (NvidiaProvider) providers.get("NVIDIA");
+            String model = (modelOverride != null && !modelOverride.trim().isEmpty())
+                    ? modelOverride.trim() : com.ignis.editor.fx.EditorPrefs.getNvidiaModel();
+            return nvidia.callChat(key, model, systemPrompt, history);
+        }
+        StringBuilder flatPrompt = new StringBuilder();
+        if (systemPrompt != null && !systemPrompt.trim().isEmpty()) {
+            flatPrompt.append(systemPrompt.trim()).append("\n\n");
+        }
+        if (history != null) {
+            for (NvidiaProvider.ChatMessage m : history) {
+                if (m != null && m.content != null && !m.content.trim().isEmpty()) {
+                    flatPrompt.append("[").append(m.role).append("]\n").append(m.content).append("\n\n");
+                }
+            }
+        }
+        AIServiceProvider p = providers.get(chosenProvider);
+        if (p == null) {
+            throw new IllegalStateException("Provedor de IA desconhecido: " + chosenProvider);
+        }
+        return p.callAPI(key, flatPrompt.toString());
     }
     
     public String getActiveProviderName() {
@@ -199,10 +258,10 @@ public class AIIntegration {
                 }
                 
                 if (file.isDirectory()) {
-                    sb.append(indent).append("📁 ").append(file.getName()).append("/\n");
+                    sb.append(indent).append("[DIR] ").append(file.getName()).append("/\n");
                     appendDirectoryStructure(file, sb, depth + 1);
                 } else {
-                    sb.append(indent).append("📄 ").append(file.getName()).append("\n");
+                    sb.append(indent).append("[FILE] ").append(file.getName()).append("\n");
                 }
             }
         }

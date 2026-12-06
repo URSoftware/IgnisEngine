@@ -141,6 +141,9 @@ public class ScriptManager {
             if (targetClasses.exists()) {
                 classpath = targetClasses.getAbsolutePath() + File.pathSeparator + classpath;
             }
+            if (compiledFolder.exists()) {
+                classpath = compiledFolder.getAbsolutePath() + File.pathSeparator + classpath;
+            }
             // Bibliotecas privadas do projeto (project/libs/*.jar), se houver - assim um
             // script pode referenciar uma classe de outro arquivo do proprio projeto
             // desde que ela esteja empacotada num jar aqui, sem a engine depender dela.
@@ -207,6 +210,11 @@ public class ScriptManager {
             return 0;
         }
 
+        if (compileScriptsBatch(scripts)) {
+            reloadClassLoader();
+            return scripts.length;
+        }
+
         int count = 0;
         for (File script : scripts) {
             if (compileScript(script, false)) {
@@ -219,6 +227,49 @@ public class ScriptManager {
             reloadClassLoader();
         }
         return count;
+    }
+
+    private boolean compileScriptsBatch(File[] scripts) {
+        try {
+            JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+            if (compiler == null) return false;
+            DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+            try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(diagnostics, null, null)) {
+                Iterable<? extends JavaFileObject> units =
+                        fileManager.getJavaFileObjectsFromFiles(Arrays.asList(scripts));
+                List<String> options = new ArrayList<>();
+                options.add("-d");
+                options.add(compiledFolder.getAbsolutePath());
+                String classpath = System.getProperty("java.class.path");
+                File targetClasses = new File("target/classes");
+                if (targetClasses.exists()) {
+                    classpath = targetClasses.getAbsolutePath() + File.pathSeparator + classpath;
+                }
+                if (compiledFolder.exists()) {
+                    classpath = compiledFolder.getAbsolutePath() + File.pathSeparator + classpath;
+                }
+                for (File jar : discoverLibJars()) {
+                    classpath = classpath + File.pathSeparator + jar.getAbsolutePath();
+                }
+                options.add("-classpath");
+                options.add(classpath);
+                JavaCompiler.CompilationTask task = compiler.getTask(
+                        null, fileManager, diagnostics, options, null, units);
+                boolean success = Boolean.TRUE.equals(task.call());
+                if (success) {
+                    for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
+                        if (diagnostic.getKind() == Diagnostic.Kind.ERROR) {
+                            return false;
+                        }
+                    }
+                    IgnisLogger.info("[ScriptManager] Lote de " + scripts.length + " script(s) compilado.");
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            IgnisLogger.warn("[ScriptManager] Fallback de compilacao individual: " + e.getMessage());
+        }
+        return false;
     }
 
     /**

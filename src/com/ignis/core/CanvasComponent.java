@@ -10,6 +10,7 @@ import com.ignis.core.ui.UITextField;
 import org.json.JSONObject;
 
 import java.awt.Graphics2D;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 
 /**
@@ -79,6 +80,16 @@ public class CanvasComponent extends Component {
     /** Roteia movimento do mouse para a UI (hover). @return true se consumiu. */
     public boolean processMouseMove(MouseEvent e) {
         return canvasVisible && canvas.processMouseMove(e);
+    }
+
+    /** Roteia tecla pressionada para a UI persistente. @return true se consumiu. */
+    public boolean processKeyPressed(KeyEvent e) {
+        return canvasVisible && canvas.isVisible() && canvas.processKeyPressed(e);
+    }
+
+    /** Roteia caractere digitado para a UI persistente. @return true se consumiu. */
+    public boolean processKeyTyped(KeyEvent e) {
+        return canvasVisible && canvas.isVisible() && canvas.processKeyTyped(e);
     }
 
     // ------------------------------------------------------------------

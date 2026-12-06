@@ -262,12 +262,13 @@ public class FxNotesWindow extends Stage {
 
             Optional<String> option = dialog.showAndWait();
             option.ifPresent(opt -> {
-                statusLabel.setText("⏳ Calling AI Assistant (" + aiIntegration.getActiveProviderName() + ")...");
+                final String noteHtml = editorArea.getHtmlText();
+                statusLabel.setText("Chamando Assistente de IA (" + aiIntegration.getActiveProviderName() + ")...");
                 new Thread(() -> {
                     try {
                         String prompt = "You are an AI assistant for the Ignis Game Engine.\n\n" +
                                 "TASK: " + opt + "\n\n" +
-                                "NOTE TEXT:\n" + editorArea.getHtmlText() + "\n\n" +
+                                "NOTE TEXT:\n" + noteHtml + "\n\n" +
                                 "Please provide a clear and structured response directly answering the task.";
 
                         String response = aiIntegration.callActiveAI(prompt);
@@ -276,11 +277,11 @@ public class FxNotesWindow extends Stage {
                             String responseHtml = "<hr><p><b>AI Assistant Response (" + opt + "):</b></p><p>" +
                                     response.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>") + "</p>";
                             editorArea.setHtmlText(editorArea.getHtmlText() + responseHtml);
-                            statusLabel.setText("✓ AI Assistant completed task.");
+                            statusLabel.setText("Assistente de IA concluiu a tarefa.");
                         });
                     } catch (Exception ex) {
                         Platform.runLater(() -> {
-                            statusLabel.setText("❌ AI Error: " + ex.getMessage());
+                            statusLabel.setText("Erro IA: " + ex.getMessage());
                             Alert err = new Alert(Alert.AlertType.ERROR, "AI Assistant error: " + ex.getMessage());
                             err.initOwner(this);
                             err.showAndWait();

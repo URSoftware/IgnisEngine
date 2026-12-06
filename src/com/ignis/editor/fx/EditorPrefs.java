@@ -22,6 +22,11 @@ public final class EditorPrefs {
     private static final String LAST = "lastProject";
     private static final String RECENTS = "recentProjects";
 
+    private static final Object LOCK = new Object();
+    private static File cachedFile;
+    private static long cachedLastModified = -1L;
+    private static JSONObject cachedJson;
+
     private EditorPrefs() {}
 
     private static File prefsFile() {
@@ -30,21 +35,61 @@ public final class EditorPrefs {
         return new File(dir, "editor-prefs.json");
     }
 
+    /** Limpa o cache em memoria (uso em testes ou troca de user.home). */
+    public static void clearCacheForTest() {
+        synchronized (LOCK) {
+            cachedFile = null;
+            cachedLastModified = -1L;
+            cachedJson = null;
+        }
+    }
+
     private static JSONObject read() {
-        try {
-            File f = prefsFile();
-            if (f.isFile()) {
-                String txt = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-                return new JSONObject(txt);
-            }
-        } catch (Exception ignore) { /* best-effort */ }
-        return new JSONObject();
+        synchronized (LOCK) {
+            try {
+                File f = prefsFile();
+                if (f.isFile()) {
+                    long lm = f.lastModified();
+                    if (cachedJson != null && cachedFile != null && cachedFile.equals(f) && cachedLastModified == lm) {
+                        return new JSONObject(cachedJson.toString());
+                    }
+                    String txt = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                    JSONObject parsed = new JSONObject(txt);
+                    cachedFile = f;
+                    cachedLastModified = lm;
+                    cachedJson = parsed;
+                    return new JSONObject(parsed.toString());
+                }
+            } catch (Exception ignore) { /* best-effort */ }
+            return new JSONObject();
+        }
     }
 
     private static void write(JSONObject json) {
-        try {
-            Files.write(prefsFile().toPath(), json.toString(2).getBytes(StandardCharsets.UTF_8));
-        } catch (Exception ignore) { /* best-effort */ }
+        synchronized (LOCK) {
+            try {
+                File f = prefsFile();
+                File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                File tmp = Files.createTempFile(parent.toPath(), "editor-prefs.", ".tmp").toFile();
+                try {
+                    Files.write(tmp.toPath(), json.toString(2).getBytes(StandardCharsets.UTF_8));
+                    try {
+                        Files.move(tmp.toPath(), f.toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                    } catch (Exception atomicFallback) {
+                        Files.move(tmp.toPath(), f.toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
+                cachedFile = f;
+                cachedLastModified = f.lastModified();
+                cachedJson = new JSONObject(json.toString());
+            } catch (Exception ignore) { /* best-effort */ }
+        }
     }
 
     /** Caminho absoluto do ultimo .ignis aberto, ou null se nao houver. */
@@ -329,6 +374,28 @@ public final class EditorPrefs {
     public static void setNvidiaApiKey(String key) {
         JSONObject json = read();
         json.put("nvidiaApiKey", key == null ? "" : key);
+        write(json);
+    }
+
+    public static String getNvidiaModel() {
+        String v = read().optString("nvidiaModel", "poolside/laguna-xs-2.1");
+        return (v == null || v.trim().isEmpty()) ? "poolside/laguna-xs-2.1" : v.trim();
+    }
+
+    public static void setNvidiaModel(String model) {
+        JSONObject json = read();
+        json.put("nvidiaModel", (model == null || model.trim().isEmpty()) ? "poolside/laguna-xs-2.1" : model.trim());
+        write(json);
+    }
+
+    public static String getGeminiModel() {
+        String v = read().optString("geminiModel", "gemini-2.5-flash");
+        return (v == null || v.trim().isEmpty()) ? "gemini-2.5-flash" : v.trim();
+    }
+
+    public static void setGeminiModel(String model) {
+        JSONObject json = read();
+        json.put("geminiModel", (model == null || model.trim().isEmpty()) ? "gemini-2.5-flash" : model.trim());
         write(json);
     }
 

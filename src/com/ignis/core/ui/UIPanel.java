@@ -1,6 +1,12 @@
 package com.ignis.core.ui;
 
+import com.ignis.core.AssetResolver;
+import com.ignis.core.IgnisLogger;
+
 import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import javax.imageio.ImageIO;
 import org.json.JSONObject;
 
 /**
@@ -55,6 +61,14 @@ public class UIPanel extends UIComponent {
     /** Se deve clipar filhos que excedem os limites */
     private boolean clipChildren = true;
     
+    /** Imagem dedicada de fundo (opcional, suporta 9-slice) */
+    private String backgroundImagePath;
+    private transient BufferedImage backgroundImage;
+    private int sliceLeft = 0;
+    private int sliceRight = 0;
+    private int sliceTop = 0;
+    private int sliceBottom = 0;
+
     /** Scroll */
     private boolean scrollable = false;
     private double scrollX = 0;
@@ -178,9 +192,21 @@ public class UIPanel extends UIComponent {
     
     @Override
     public void render(Graphics2D g) {
+        if (backgroundImage != null) {
+            if (sliceLeft > 0 || sliceRight > 0 || sliceTop > 0 || sliceBottom > 0) {
+                UIImage.renderNineSlice(g, backgroundImage, (int) width, (int) height,
+                        sliceLeft, sliceRight, sliceTop, sliceBottom);
+            } else {
+                g.drawImage(backgroundImage, 0, 0, (int) width, (int) height, null);
+            }
+            if (borderWidth > 0 && borderColor != null) {
+                drawBorder(g);
+            }
+            return;
+        }
         // Desenhar fundo
         drawBackground(g);
-        
+
         // Desenhar borda
         drawBorder(g);
     }
@@ -267,6 +293,46 @@ public class UIPanel extends UIComponent {
         this.scrollY = Math.max(0, Math.min(scrollY + dy, Math.max(0, contentHeight - height)));
     }
     
+    public String getBackgroundImagePath() { return backgroundImagePath; }
+
+    /** Define uma textura dedicada de painel (substitui caixa solida plana). */
+    public void setBackgroundImagePath(String path) {
+        this.backgroundImagePath = (path != null && !path.isBlank()) ? path : null;
+        loadBackgroundImage();
+    }
+
+    /** Define margens do 9-slice em pixels da textura fonte. */
+    public void setNineSlice(int left, int right, int top, int bottom) {
+        this.sliceLeft = Math.max(0, left);
+        this.sliceRight = Math.max(0, right);
+        this.sliceTop = Math.max(0, top);
+        this.sliceBottom = Math.max(0, bottom);
+    }
+
+    public int getSliceLeft() { return sliceLeft; }
+    public int getSliceRight() { return sliceRight; }
+    public int getSliceTop() { return sliceTop; }
+    public int getSliceBottom() { return sliceBottom; }
+
+    private void loadBackgroundImage() {
+        if (backgroundImagePath == null) {
+            backgroundImage = null;
+            return;
+        }
+        try {
+            File file = AssetResolver.resolve(backgroundImagePath);
+            if (file == null || !file.exists()) {
+                IgnisLogger.warn("[UIPanel] Sprite de fundo nao encontrado: " + backgroundImagePath);
+                backgroundImage = null;
+                return;
+            }
+            backgroundImage = ImageIO.read(file);
+        } catch (Exception e) {
+            IgnisLogger.error("[UIPanel] Erro ao carregar sprite de fundo: " + e.getMessage());
+            backgroundImage = null;
+        }
+    }
+
     public double getContentWidth() { return contentWidth; }
     public double getContentHeight() { return contentHeight; }
     
@@ -286,9 +352,18 @@ public class UIPanel extends UIComponent {
         json.put("fitContent", fitContent);
         json.put("clipChildren", clipChildren);
         json.put("scrollable", scrollable);
+        if (backgroundImagePath != null) {
+            json.put("backgroundImagePath", backgroundImagePath);
+        }
+        if (sliceLeft > 0 || sliceRight > 0 || sliceTop > 0 || sliceBottom > 0) {
+            json.put("sliceLeft", sliceLeft);
+            json.put("sliceRight", sliceRight);
+            json.put("sliceTop", sliceTop);
+            json.put("sliceBottom", sliceBottom);
+        }
         return json;
     }
-    
+
     public static UIPanel fromJSON(JSONObject json) {
         UIPanel panel = new UIPanel();
         panel.loadFromJSON(json);
@@ -300,6 +375,15 @@ public class UIPanel extends UIComponent {
         panel.fitContent = json.optBoolean("fitContent", false);
         panel.clipChildren = json.optBoolean("clipChildren", true);
         panel.scrollable = json.optBoolean("scrollable", false);
+        panel.setNineSlice(
+                json.optInt("sliceLeft", 0),
+                json.optInt("sliceRight", 0),
+                json.optInt("sliceTop", 0),
+                json.optInt("sliceBottom", 0));
+        String bgPath = json.optString("backgroundImagePath", "");
+        if (!bgPath.isEmpty()) {
+            panel.setBackgroundImagePath(bgPath);
+        }
         
         // Carregar filhos
         var childrenArray = json.optJSONArray("children");

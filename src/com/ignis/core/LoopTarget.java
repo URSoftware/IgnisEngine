@@ -11,4 +11,9 @@ public interface LoopTarget {
     void render();
 
     int getFpsCap();
+
+    /** Permite pular render quando o alvo nao tem superficie pronta (ex.: Canvas fora da tela no editor). */
+    default boolean isRenderReady() {
+        return true;
+    }
 }
