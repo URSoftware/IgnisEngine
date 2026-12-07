@@ -47,6 +47,13 @@ public class AnimationComponent extends IgnisScript {
     }
 
     /**
+     * Indica se ha um caminho de controller de animacao configurado para preview.
+     */
+    public boolean hasConfiguredController() {
+        return animationController != null && !animationController.trim().isEmpty();
+    }
+
+    /**
      * Resets runtime parameters and clears the internal state and caches.
      * Called when the component is initialized or awoken.
      */

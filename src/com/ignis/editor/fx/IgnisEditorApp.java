@@ -117,6 +117,8 @@ public class IgnisEditorApp extends Application {
         return t;
     });
     private volatile long lastViewportInteractionNanos = 0L;
+    private volatile boolean viewportDirty = true;
+    private volatile Runnable viewportRenderWakeup;
     Button playButton;
     Button stopButton;
     boolean playing = false;
@@ -1306,6 +1308,7 @@ public class IgnisEditorApp extends Application {
         // (estado para scripts em Play) continua recebendo todos os botoes.
         canvas.setOnMousePressed(e -> {
             lastViewportInteractionNanos = System.nanoTime();
+            requestViewportRender();
             canvas.requestFocus();
             java.awt.event.MouseEvent awtEvent = buildAwtMouseEvent(e, java.awt.event.MouseEvent.MOUSE_PRESSED);
             com.ignis.core.Input.getInstance().mousePressed(awtEvent);
@@ -1348,11 +1351,15 @@ public class IgnisEditorApp extends Application {
             if (e.getButton() != javafx.scene.input.MouseButton.SECONDARY) game.dispatchEvent(awtEvent);
         });
         canvas.setOnMouseReleased(e -> {
+            lastViewportInteractionNanos = System.nanoTime();
+            requestViewportRender();
             java.awt.event.MouseEvent awtEvent = buildAwtMouseEvent(e, java.awt.event.MouseEvent.MOUSE_RELEASED);
             com.ignis.core.Input.getInstance().mouseReleased(awtEvent);
             if (e.getButton() != javafx.scene.input.MouseButton.SECONDARY) game.dispatchEvent(awtEvent);
         });
         canvas.setOnMouseMoved(e -> {
+            lastViewportInteractionNanos = System.nanoTime();
+            requestViewportRender();
             java.awt.event.MouseEvent awtEvent = buildAwtMouseEvent(e, java.awt.event.MouseEvent.MOUSE_MOVED);
             com.ignis.core.Input.getInstance().mouseMoved(awtEvent);
             game.dispatchEvent(awtEvent);
@@ -1360,6 +1367,7 @@ public class IgnisEditorApp extends Application {
         });
         canvas.setOnMouseDragged(e -> {
             lastViewportInteractionNanos = System.nanoTime();
+            requestViewportRender();
             java.awt.event.MouseEvent awtEvent = buildAwtMouseEvent(e, java.awt.event.MouseEvent.MOUSE_DRAGGED);
             com.ignis.core.Input.getInstance().mouseDragged(awtEvent);
             if (e.getButton() != javafx.scene.input.MouseButton.SECONDARY) game.dispatchEvent(awtEvent);
@@ -1368,6 +1376,7 @@ public class IgnisEditorApp extends Application {
 
         canvas.setOnScroll(e -> {
             lastViewportInteractionNanos = System.nanoTime();
+            requestViewportRender();
             double deltaY = e.getDeltaY();
             if (deltaY != 0) {
                 double factor = deltaY > 0 ? 1.15 : 0.85;
@@ -2262,6 +2271,7 @@ public class IgnisEditorApp extends Application {
     // Marca alteracoes nao salvas no projeto (consumido pelo Auto Save).
     void markProjectDirty() {
         projectDirty = true;
+        requestViewportRender();
     }
 
     // Mostra/oculta o painel de Console (dock inferior) e persiste a preferencia.
@@ -3644,81 +3654,164 @@ public class IgnisEditorApp extends Application {
 
     // ---------------- Ponte de render ----------------
 
+    private void requestViewportRender() {
+        viewportDirty = true;
+        Runnable wakeup = viewportRenderWakeup;
+        if (wakeup != null) {
+            wakeup.run();
+        }
+    }
+
     private void startRenderBridge(Canvas canvas) {
+        final java.util.concurrent.atomic.AtomicBoolean wakeQueued = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final boolean[] timerRunning = { true };
+
         AnimationTimer timer = new AnimationTimer() {
-            private static final long EDITOR_UI_REFRESH_NANOS = 100_000_000L;
-            private static final long IDLE_EDIT_FRAME_NANOS = 33_000_000L;
             private BufferedImage buffer;
             private WritableImage fxImage;
             private long lastPreviewNanos = 0;
             private long lastEditorUiRefreshNanos = 0;
             private long lastRenderNanos = 0;
+            private long lastActivityNanos = System.nanoTime();
+            private long lastRenderedVersion = -1L;
+            private boolean lastPlaying = false;
+            private boolean lastPreviewEnabled = false;
+            private double lastCamX = Double.NaN;
+            private double lastCamY = Double.NaN;
+            private double lastCamZoom = Double.NaN;
+            private GameObject lastSelected;
 
             @Override
             public void handle(long now) {
-                boolean activeInteraction = playing || (now - lastViewportInteractionNanos) < 250_000_000L;
-                if (!activeInteraction && (now - lastRenderNanos) < IDLE_EDIT_FRAME_NANOS) {
-                    return;
-                }
-                lastRenderNanos = now;
-
                 int w = (int) Math.floor(canvas.getWidth());
                 int h = (int) Math.floor(canvas.getHeight());
-                if (w <= 0 || h <= 0) return;
+                boolean showing = primaryStage != null && primaryStage.isShowing();
+                boolean iconified = primaryStage != null && primaryStage.isIconified();
 
-                if (buffer == null || buffer.getWidth() != w || buffer.getHeight() != h) {
-                    buffer = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-                    fxImage = new WritableImage(w, h);
-                    game.setSize(w, h);
-                    if (game.getViewport() != null) {
-                        game.getViewport().resize(w, h);
+                long rev = game.getRenderVersion();
+                com.ignis.core.Camera cam = game.getViewCamera();
+                double cx = (cam != null) ? cam.getX() : Double.NaN;
+                double cy = (cam != null) ? cam.getY() : Double.NaN;
+                double cz = (cam != null) ? cam.getZoom() : Double.NaN;
+                boolean camPrev = game.isCameraPreview();
+
+                boolean stateChanged = viewportDirty
+                        || buffer == null
+                        || buffer.getWidth() != w
+                        || buffer.getHeight() != h
+                        || rev != lastRenderedVersion
+                        || playing != lastPlaying
+                        || camPrev != lastPreviewEnabled
+                        || selected != lastSelected
+                        || Double.compare(cx, lastCamX) != 0
+                        || Double.compare(cy, lastCamY) != 0
+                        || Double.compare(cz, lastCamZoom) != 0;
+
+                if (stateChanged || (now - lastViewportInteractionNanos) < EditorRenderPolicy.INTERACTION_HOLD_NANOS) {
+                    lastActivityNanos = now;
+                }
+
+                boolean hasPreview = !playing && game.hasActiveEditorPreview();
+                boolean collabActive = com.ignis.collab.CollabSession.get().isActive();
+                EditorRenderPolicy.PulseDecision decision = EditorRenderPolicy.evaluatePulse(
+                        showing, iconified, w, h, playing, stateChanged,
+                        hasPreview, collabActive, now, lastRenderNanos,
+                        lastViewportInteractionNanos, lastActivityNanos);
+
+                if (decision.shouldAdvanceEditorPreview()) {
+                    double dt = (lastPreviewNanos > 0) ? (now - lastPreviewNanos) / 1_000_000_000.0 : 0;
+                    lastPreviewNanos = now;
+                    if (dt > 0 && dt < 0.25) {
+                        game.previewEditorParticles(dt);
+                        game.previewEditorAnimations(dt);
+                    }
+                } else if (!playing) {
+                    lastPreviewNanos = now;
+                }
+
+                if (decision.shouldRenderNow()) {
+                    viewportDirty = false;
+                    lastRenderNanos = now;
+                    lastRenderedVersion = rev;
+                    lastPlaying = playing;
+                    lastPreviewEnabled = camPrev;
+                    lastSelected = selected;
+                    lastCamX = cx;
+                    lastCamY = cy;
+                    lastCamZoom = cz;
+
+                    if (buffer == null || buffer.getWidth() != w || buffer.getHeight() != h) {
+                        buffer = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                        fxImage = new WritableImage(w, h);
+                        game.setSize(w, h);
+                        if (game.getViewport() != null) {
+                            game.getViewport().resize(w, h);
+                        }
+                    }
+
+                    Graphics2D g2d = buffer.createGraphics();
+                    try {
+                        game.renderWorldTo(g2d, w, h, selected);
+                    } finally {
+                        g2d.dispose();
+                    }
+
+                    fxImage = FxImageBridge.toFXImage(buffer, fxImage);
+                    GraphicsContext gc = canvas.getGraphicsContext2D();
+                    gc.clearRect(0, 0, w, h);
+                    gc.drawImage(fxImage, 0, 0);
+
+                    if (now - lastEditorUiRefreshNanos >= EditorRenderPolicy.UI_REFRESH_NANOS || stateChanged) {
+                        lastEditorUiRefreshNanos = now;
+                        updateCameraLabels();
+                        updateInspectorFields();
                     }
                 }
 
-                // Preview de particulas no editor: avanca os emissores com o delta real
-                // desta frame (a simulacao de Play so roda no tick a 60 Hz). No-op fora
-                // do modo de edicao ou sem emissores.
-                double dt = (lastPreviewNanos > 0) ? (now - lastPreviewNanos) / 1_000_000_000.0 : 0;
-                lastPreviewNanos = now;
-                if (dt > 0 && dt < 0.25) {
-                    game.previewEditorParticles(dt);
-                    // Preview de animações no editor: sem isto, sprites dirigidos por
-                    // AnimationComponent só apareciam após o primeiro Play (a state
-                    // machine só rodava no tick). Agora aparecem ao abrir o projeto.
-                    game.previewEditorAnimations(dt);
+                if (decision.shouldRefreshCollab()) {
+                    com.ignis.collab.CollabBridge bridge = com.ignis.collab.CollabBridge.get();
+                    if (bridge != null) {
+                        bridge.onEditorFrame();
+                        bridge.renderOverlay(canvas.getGraphicsContext2D(), w, h);
+                    }
                 }
 
-                Graphics2D g2d = buffer.createGraphics();
-                try {
-                    game.renderWorldTo(g2d, w, h, selected);
-                } finally {
-                    g2d.dispose();
-                }
-
-                fxImage = FxImageBridge.toFXImage(buffer, fxImage);
-                GraphicsContext gc = canvas.getGraphicsContext2D();
-                gc.clearRect(0, 0, w, h);
-                gc.drawImage(fxImage, 0, 0);
-
-                // Labels e campos JavaFX nao precisam acompanhar o render a 60 Hz.
-                // Atualiza-los em todo frame gera eventos de acessibilidade nativos
-                // mesmo quando o texto nao mudou e, em sessoes longas, esgota RAM.
-                if (now - lastEditorUiRefreshNanos >= EDITOR_UI_REFRESH_NANOS) {
-                    lastEditorUiRefreshNanos = now;
-                    updateCameraLabels();
-                    updateInspectorFields();
-                }
-
-                // Colaboracao em tempo real: o host transmite o snapshot da cena
-                // (throttle interno ~12 Hz); o convidado aplica via listener. Os
-                // ponteiros dos demais participantes sao desenhados por cima do frame.
-                com.ignis.collab.CollabBridge bridge = com.ignis.collab.CollabBridge.get();
-                if (bridge != null) {
-                    bridge.onEditorFrame();
-                    bridge.renderOverlay(gc, w, h);
+                if (!decision.shouldKeepTimerRunning()) {
+                    timerRunning[0] = false;
+                    stop();
                 }
             }
         };
+
+        viewportRenderWakeup = () -> {
+            Runnable ensureRunning = () -> {
+                wakeQueued.set(false);
+                if (!timerRunning[0]) {
+                    timerRunning[0] = true;
+                    timer.start();
+                }
+            };
+            if (Platform.isFxApplicationThread()) {
+                ensureRunning.run();
+            } else if (wakeQueued.compareAndSet(false, true)) {
+                Platform.runLater(ensureRunning);
+            }
+        };
+        game.setRenderRequestListener(this::requestViewportRender);
+        com.ignis.mcp.IgnisMcpBridge.setAfterFxAction(this::requestViewportRender);
+        canvas.widthProperty().addListener((o, a, b) -> requestViewportRender());
+        canvas.heightProperty().addListener((o, a, b) -> requestViewportRender());
+        if (primaryStage != null) {
+            primaryStage.iconifiedProperty().addListener((o, a, b) -> {
+                if (!b) requestViewportRender();
+            });
+            primaryStage.showingProperty().addListener((o, a, b) -> {
+                if (b) requestViewportRender();
+            });
+            primaryStage.focusedProperty().addListener((o, a, b) -> {
+                if (b) requestViewportRender();
+            });
+        }
         com.ignis.collab.CollabBridge.init(game);
         // Sincronizacao de projeto da colaboracao: convidado recebe uma copia
         // temporaria do projeto do host e a abre; arquivos alterados no host
@@ -3750,6 +3843,7 @@ public class IgnisEditorApp extends Application {
     }
 
     public static void main(String[] args) {
+        EditorRenderPolicy.configureStableGraphicsDefaults();
         boolean mcpMode = false;
         String projectPath = null;
         for (int i = 0; i < args.length; i++) {
@@ -3817,6 +3911,7 @@ public class IgnisEditorApp extends Application {
         if (cam != null) {
             cam.setZoom(cam.getZoom() * factor);
             updateCameraLabels();
+            requestViewportRender();
         }
     }
 
@@ -3830,6 +3925,7 @@ public class IgnisEditorApp extends Application {
         java.awt.geom.Point2D.Double worldPoint = cam.screenToWorld(screenX, screenY);
         cam.zoomToPoint(worldPoint.x, worldPoint.y, cam.getZoom() * factor);
         updateCameraLabels();
+        requestViewportRender();
     }
 
      void resetCamera() {
@@ -3839,6 +3935,7 @@ public class IgnisEditorApp extends Application {
             cam.setZoom(1.0);
             cam.setRotation(0);
             updateCameraLabels();
+            requestViewportRender();
         }
     }
 
@@ -3850,6 +3947,7 @@ public class IgnisEditorApp extends Application {
             double centerY = sel.getY() + sel.getHeight() / 2.0;
             cam.setPosition(centerX, centerY);
             updateCameraLabels();
+            requestViewportRender();
         }
     }
 
