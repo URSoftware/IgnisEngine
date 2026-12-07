@@ -174,10 +174,11 @@ public class UILabel extends UIComponent {
     }
     
     private void renderMultiline(Graphics2D g, FontMetrics fm) {
-        String[] lines = text.split("\n");
+        double availableWidth = width - paddingLeft - paddingRight;
+        java.util.List<String> lines = wrapLines(text, fm, availableWidth);
         int lineHeight = fm.getHeight() + lineSpacing;
-        int totalHeight = lines.length * lineHeight;
-        
+        int totalHeight = lines.size() * lineHeight;
+
         int startY;
         switch (verticalAlignment) {
             case TOP:
@@ -188,39 +189,120 @@ public class UILabel extends UIComponent {
                 break;
             case MIDDLE:
             default:
-                startY = (int) ((height - totalHeight + lineHeight) / 2);
+                startY = Math.max(paddingTop + fm.getAscent(),
+                        (int) ((height - totalHeight + fm.getAscent()) / 2));
                 break;
         }
-        
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
-            int textWidth = fm.stringWidth(line);
-            
-            int textX;
-            switch (alignment) {
-                case CENTER:
-                    textX = (int) ((width - textWidth) / 2);
+
+        Shape oldClip = g.getClip();
+        if (width > 0 && height > 0) {
+            g.clipRect(0, 0, Math.max(1, (int) Math.ceil(width)), Math.max(1, (int) Math.ceil(height)));
+        }
+        try {
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                int textWidth = fm.stringWidth(line);
+
+                int textX;
+                switch (alignment) {
+                    case CENTER:
+                        textX = paddingLeft + (int) Math.max(0, (availableWidth - textWidth) / 2);
+                        break;
+                    case RIGHT:
+                        textX = (int) (width - textWidth - paddingRight);
+                        break;
+                    case LEFT:
+                    default:
+                        textX = paddingLeft;
+                        break;
+                }
+
+                int textY = startY + (i * lineHeight);
+                if (textY - fm.getAscent() > height - paddingBottom) {
                     break;
-                case RIGHT:
-                    textX = (int) (width - textWidth - paddingRight);
-                    break;
-                case LEFT:
-                default:
-                    textX = paddingLeft;
-                    break;
+                }
+
+                if (shadowEnabled) {
+                    g.setColor(shadowColor);
+                    g.drawString(line, textX + shadowOffsetX, textY + shadowOffsetY);
+                }
+
+                if (outlineEnabled) {
+                    g.setColor(outlineColor);
+                    for (int dx = -outlineWidth; dx <= outlineWidth; dx++) {
+                        for (int dy = -outlineWidth; dy <= outlineWidth; dy++) {
+                            if (dx != 0 || dy != 0) {
+                                g.drawString(line, textX + dx, textY + dy);
+                            }
+                        }
+                    }
+                }
+
+                g.setColor(textColor);
+                g.drawString(line, textX, textY);
             }
-            
-            int textY = startY + (i * lineHeight);
-            
-            // Desenhar sombra
-            if (shadowEnabled) {
-                g.setColor(shadowColor);
-                g.drawString(line, textX + shadowOffsetX, textY + shadowOffsetY);
+        } finally {
+            g.setClip(oldClip);
+        }
+    }
+
+    /** Quebra texto respeitando quebras explicitas e largura disponivel por palavra. */
+    static java.util.List<String> wrapLines(String rawText, FontMetrics fm, double availableWidth) {
+        java.util.List<String> result = new java.util.ArrayList<>();
+        if (rawText == null || rawText.isEmpty()) {
+            result.add("");
+            return result;
+        }
+        String[] paragraphs = rawText.split("\n", -1);
+        for (String paragraph : paragraphs) {
+            if (paragraph.isEmpty() || availableWidth <= 8 || fm == null) {
+                result.add(paragraph);
+                continue;
             }
-            
-            // Desenhar texto
-            g.setColor(textColor);
-            g.drawString(line, textX, textY);
+            if (fm.stringWidth(paragraph) <= availableWidth) {
+                result.add(paragraph);
+                continue;
+            }
+            String[] words = paragraph.trim().split("\\s+");
+            StringBuilder current = new StringBuilder();
+            for (String word : words) {
+                if (word.isEmpty()) {
+                    continue;
+                }
+                if (current.length() == 0) {
+                    appendWordWithCharWrap(word, fm, availableWidth, current, result);
+                } else {
+                    String candidate = current + " " + word;
+                    if (fm.stringWidth(candidate) <= availableWidth) {
+                        current.append(' ').append(word);
+                    } else {
+                        result.add(current.toString());
+                        current.setLength(0);
+                        appendWordWithCharWrap(word, fm, availableWidth, current, result);
+                    }
+                }
+            }
+            if (current.length() > 0) {
+                result.add(current.toString());
+            }
+        }
+        return result.isEmpty() ? java.util.List.of("") : result;
+    }
+
+    private static void appendWordWithCharWrap(
+            String word, FontMetrics fm, double availableWidth,
+            StringBuilder current, java.util.List<String> result) {
+        if (fm.stringWidth(word) <= availableWidth) {
+            current.append(word);
+            return;
+        }
+        for (int i = 0; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (current.length() > 0 && fm.stringWidth(current.toString() + c) > availableWidth) {
+                result.add(current.toString());
+                current.setLength(0);
+            }
+            current.append(c);
         }
     }
     

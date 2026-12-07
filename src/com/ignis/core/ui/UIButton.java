@@ -165,7 +165,10 @@ public class UIButton extends UIComponent {
             totalWidth += iconSize + iconPadding;
         }
         
-        int startX = (int) ((width - totalWidth) / 2);
+        int innerLeft = Math.max(0, paddingLeft);
+        int innerRight = Math.max(0, paddingRight);
+        int innerWidth = (int) Math.max(1, width - innerLeft - innerRight);
+        int startX = innerLeft + Math.max(0, (innerWidth - totalWidth) / 2);
         
         // Desenhar ícone
         if (iconImage != null) {
