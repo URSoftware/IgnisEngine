@@ -513,6 +513,11 @@ public abstract class UIComponent {
         this.paddingBottom = bottom;
         this.paddingLeft = left;
     }
+
+    public int getPaddingTop() { return paddingTop; }
+    public int getPaddingRight() { return paddingRight; }
+    public int getPaddingBottom() { return paddingBottom; }
+    public int getPaddingLeft() { return paddingLeft; }
     
     public boolean isInteractive() { return interactive; }
     public void setInteractive(boolean interactive) { this.interactive = interactive; }
@@ -590,6 +595,10 @@ public abstract class UIComponent {
         this.fontStyle = style;
         this.cachedFont = null;
     }
+
+    public String getFontFamily() { return fontFamily; }
+    public int getFontStyle() { return fontStyle; }
+    public int getFontSize() { return fontSize; }
     
     // ==================== SERIALIZAÇÃO ====================
     
