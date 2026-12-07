@@ -15,8 +15,13 @@ class NvidiaProviderTest {
 
     @Test
     void catalogContainsVerifiedCodingModels() {
-        assertFalse(NvidiaProvider.CODING_MODELS.isEmpty());
+        assertTrue(NvidiaProvider.CODING_MODELS.size() >= 3);
         assertEquals("poolside/laguna-xs-2.1", NvidiaProvider.DEFAULT_MODEL);
+        assertTrue(NvidiaProvider.CODING_MODELS.stream().anyMatch(m -> m.id.equals("poolside/laguna-xs-2.1")));
+        assertTrue(NvidiaProvider.CODING_MODELS.stream().anyMatch(m -> m.id.equals("nvidia/nemotron-3.5-bolt-e4b")));
+        assertTrue(NvidiaProvider.CODING_MODELS.stream()
+                .anyMatch(m -> m.id.equals("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")));
+        assertFalse(NvidiaProvider.CODING_MODELS.stream().anyMatch(m -> m.id.equals("bigcode/starcoder2-15b")));
     }
 
     @Test

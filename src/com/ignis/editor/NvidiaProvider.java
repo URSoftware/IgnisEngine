@@ -78,8 +78,6 @@ public class NvidiaProvider implements AIServiceProvider {
                 "Indicado para leitura de arquivos e scripts extensos"));
         list.add(new ModelInfo("mistralai/mistral-large-4-1t-a52b", "Flagship",
                 "Modelo de grande porte para tarefas exigentes"));
-        list.add(new ModelInfo("bigcode/starcoder2-15b", "Geracao de codigo",
-                "Focado em completacao e sintaxe direta"));
         CODING_MODELS = Collections.unmodifiableList(list);
     }
 

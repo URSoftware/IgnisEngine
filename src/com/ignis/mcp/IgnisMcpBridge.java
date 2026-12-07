@@ -17,10 +17,21 @@ import java.util.function.Supplier;
 public final class IgnisMcpBridge {
 
     private static final long FX_QUEUE_TIMEOUT_MILLIS = 10_000;
+    private static volatile Runnable afterFxAction;
 
     private enum DispatchState { QUEUED, RUNNING, CANCELED, COMPLETED }
 
     private IgnisMcpBridge() {}
+
+    /** Registra callback leve executado na thread FX apos conclusao de acoes MCP. */
+    public static void setAfterFxAction(Runnable hook) {
+        afterFxAction = hook;
+    }
+
+    private static void notifyAfterFxAction() {
+        Runnable hook = afterFxAction;
+        if (hook != null) hook.run();
+    }
 
     /**
      * Executa uma acao na thread principal do JavaFX e aguarda o resultado.
@@ -41,7 +52,11 @@ public final class IgnisMcpBridge {
             Consumer<Runnable> schedule, long queueTimeoutMillis) throws Exception {
         if (queueTimeoutMillis <= 0) throw new IllegalArgumentException("queueTimeoutMillis must be positive");
         if (onFxThread.getAsBoolean()) {
-            return action.get();
+            try {
+                return action.get();
+            } finally {
+                notifyAfterFxAction();
+            }
         }
 
         CompletableFuture<T> future = new CompletableFuture<>();
@@ -54,6 +69,7 @@ public final class IgnisMcpBridge {
                 future.completeExceptionally(t);
             } finally {
                 state.set(DispatchState.COMPLETED);
+                notifyAfterFxAction();
             }
         });
 

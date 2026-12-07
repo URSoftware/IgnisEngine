@@ -279,15 +279,53 @@ public class Game extends Canvas {
     }
 
     // Quando true, chamadas a repaint() sao ignoradas. Usado pelo editor JavaFX,
-    // cujo AnimationTimer renderiza via renderWorldTo — o pipeline AWT seria desperdicio.
+    // cujo render bridge desenha sob demanda via renderWorldTo — o pipeline AWT seria desperdicio.
     private boolean suppressAwtRepaint = false;
+    private volatile Runnable renderRequestListener;
+    private final java.util.concurrent.atomic.AtomicLong renderVersion = new java.util.concurrent.atomic.AtomicLong(1L);
 
     public void setSuppressAwtRepaint(boolean suppress) {
         this.suppressAwtRepaint = suppress;
     }
 
+    /** Registra callback leve notificado sempre que o viewport precisar redesenhar. */
+    public void setRenderRequestListener(Runnable listener) {
+        this.renderRequestListener = listener;
+    }
+
+    /** Contador monotonico incrementado a cada mudanca visual relevante do viewport. */
+    public long getRenderVersion() {
+        return renderVersion.get();
+    }
+
+    /** Sinaliza que o viewport deve renderizar um novo quadro. */
+    public void requestRender() {
+        renderVersion.incrementAndGet();
+        Runnable listener = renderRequestListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
+
+    /**
+     * Indica se ha particulas ou animacoes ativas na cena capazes de animar o
+     * viewport enquanto o editor esta no modo EDITING.
+     */
+    public synchronized boolean hasActiveEditorPreview() {
+        if (gameState != GameState.EDITING) return false;
+        for (int i = 0; i < entities.size(); i++) {
+            GameObject e = entities.get(i);
+            if (!e.isVisible()) continue;
+            if (e instanceof ParticleEmitter) return true;
+            AnimationComponent ac = e.getComponent(AnimationComponent.class);
+            if (ac != null && ac.hasConfiguredController()) return true;
+        }
+        return false;
+    }
+
     @Override
     public void repaint() {
+        requestRender();
         if (suppressAwtRepaint) return;
         super.repaint();
     }
@@ -441,6 +479,7 @@ public class Game extends Canvas {
         if (collisionManager != null) {
             collisionManager.setDebugDraw(show);
         }
+        requestRender();
     }
     
     /**
@@ -453,6 +492,7 @@ public class Game extends Canvas {
     /** Liga/desliga o visualizador de campo de visao das cameras (editor). */
     public void setShowCameraBounds(boolean show) {
         this.showCameraBounds = show;
+        requestRender();
     }
 
     /** Se o visualizador de campo de visao das cameras esta ligado. */
@@ -762,6 +802,7 @@ public class Game extends Canvas {
 
     public synchronized void start() {
         loop.start();
+        requestRender();
     }
 
     public void stop() {
@@ -808,6 +849,7 @@ public class Game extends Canvas {
             IgnisSoundEngine.getInstance().resumeAllAudio();
         }
         gameState = GameState.PLAYING;
+        requestRender();
     }
 
     /**
@@ -820,6 +862,7 @@ public class Game extends Canvas {
             
             // Pause BGM and every active SFX voice with the world.
             IgnisSoundEngine.getInstance().pauseAllAudio();
+            requestRender();
         }
     }
 
@@ -832,6 +875,7 @@ public class Game extends Canvas {
             
             // Resume audio
             IgnisSoundEngine.getInstance().resumeAllAudio();
+            requestRender();
         }
     }
 
@@ -866,6 +910,7 @@ public class Game extends Canvas {
             entity.resetScripts();
             entity.resetAnimator();
         }
+        requestRender();
     }
 
     /**
@@ -1005,6 +1050,7 @@ public class Game extends Canvas {
                 // Processa os sinais pendentes no dispatcher da cena e no bus global
                 if (sceneSignalDispatcher != null) sceneSignalDispatcher.processPendingSignals();
                 if (gameSignalBus != null) gameSignalBus.processGlobalSignals();
+                requestRender();
             } finally {
                 updatingEntities = false;
                 entities.addAll(entitiesAddedDuringTick);
@@ -1133,6 +1179,7 @@ public class Game extends Canvas {
             moved.setParent(moved.getParent()); // recomputa o offset a partir do mundo atual
         }
         syncHierarchy();
+        requestRender();
     }
 
     /**
@@ -1210,7 +1257,10 @@ public class Game extends Canvas {
     private World world = null;
 
     public World getWorld() { return world; }
-    public void setWorld(World world) { this.world = world; }
+    public void setWorld(World world) {
+        this.world = world;
+        requestRender();
+    }
 
     /** Retorna o World ativo, criando um vazio se ainda nao houver. */
     public World getOrCreateWorld() {
@@ -1417,12 +1467,12 @@ public class Game extends Canvas {
     public synchronized void renderWorldTo(Graphics2D g2d, int width, int height, GameObject selected) {
         if (g2d == null || width <= 0 || height <= 0) return;
 
-        g2d.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
-                java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-
-        // Fundo
+        // Fundo solido antes do antialiasing evita mask fill desnecessario em tela cheia.
         g2d.setColor(Color.GRAY);
         g2d.fillRect(0, 0, width, height);
+
+        g2d.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 
         Camera activeCamera = getViewCamera();
         AffineTransform originalTransform = g2d.getTransform();
@@ -1613,6 +1663,7 @@ public class Game extends Canvas {
         } else {
             entities.add(entity);
         }
+        requestRender();
     }
 
     public synchronized void removeEntity(GameObject entity) {
@@ -1634,6 +1685,7 @@ public class Game extends Canvas {
                 }
             }
         }
+        requestRender();
     }
 
     public synchronized void clearEntities() {
@@ -1653,6 +1705,7 @@ public class Game extends Canvas {
         entitiesAddedDuringTick.clear();
         this.runtimeObjects.clear();
         this.sceneSignalDispatcher = new SceneSignalDispatcher(); // Reset scene connections
+        requestRender();
     }
 
     public java.util.List<GameObject> getEntities() {
@@ -1746,6 +1799,7 @@ public class Game extends Canvas {
      */
     public void setCameraPreview(boolean enabled) {
         this.cameraPreview = enabled;
+        requestRender();
     }
 
     /** Se a Scene View esta mostrando a visao da camera ativa do jogo. */
@@ -1825,6 +1879,7 @@ public class Game extends Canvas {
      */
     public void setEditorCameraMode(boolean enabled) {
         this.editorCameraMode = enabled;
+        requestRender();
     }
 
     /**
@@ -1841,6 +1896,7 @@ public class Game extends Canvas {
      */
     public void setShowGrid(boolean show) {
         this.showGrid = show;
+        requestRender();
     }
     
     /**
@@ -1855,6 +1911,7 @@ public class Game extends Canvas {
      */
     public void setGridSize(int size) {
         this.gridSize = Math.max(8, size); // Minimum 8 units
+        requestRender();
     }
     
     /**
