@@ -124,8 +124,9 @@ public class Game extends Canvas implements LoopTarget {
  
     private GameState gameState = GameState.EDITING;
  
-    // Snapshot of initial object positions
-    private Map<String, EntitySnapshot> initialSnapshots = new HashMap<>();
+    // Fila de mutacoes por tick e snapshot completo de Play/Stop.
+    private final EntityMutationQueue entityQueue = new EntityMutationQueue();
+    private final PlayModeSnapshot playModeSnapshot = new PlayModeSnapshot();
      
     // Lista de objetos criados em runtime (durante o jogo)
     // Estes objetos serão removidos quando o jogo parar
@@ -819,67 +820,25 @@ public class Game extends Canvas implements LoopTarget {
     /**
      * Stops simulation and restores objects to initial positions
      */
-    public void stopWorld() {
+    public synchronized void stopWorld() {
         gameState = GameState.EDITING;
-        
-        // Stop all audio
+
         IgnisSoundEngine.getInstance().stopAllAudio();
-        
-        // Limpar a interface de usuário criada pelos scripts
+
         if (uiCanvas != null) {
             uiCanvas.clearChildren();
         }
-        
-        // Remover todos os objetos criados em runtime (projéteis, inimigos spawados, etc.)
-        for (GameObject runtimeObj : runtimeObjects) {
-            entities.remove(runtimeObj);
-        }
-        runtimeObjects.clear();
+
+        playModeSnapshot.restore(this, entityQueue, runtimeObjects);
         IgnisLogger.info("Objetos de runtime removidos.");
-        
-        // Restore initial positions
-        restoreInitialSnapshots();
-        
-        // Resetar scripts e animadores (restaura sprite anterior à animação)
-        for (GameObject entity : entities) {
-            entity.resetScripts();
-            entity.resetAnimator();
-        }
     }
 
-    /**
-     * Saves initial state of all objects
-     */
     private void saveInitialSnapshots() {
-        initialSnapshots.clear();
-        for (GameObject entity : entities) {
-            initialSnapshots.put(entity.getId(), new EntitySnapshot(
-                    entity.getX(),
-                    entity.getY(),
-                    entity.getWidth(),
-                    entity.getHeight(),
-                    entity.isVisible()));
-        }
+        playModeSnapshot.capture(this);
     }
 
-    /**
-     * Restores all objects to initial positions
-     */
     private void restoreInitialSnapshots() {
-        for (GameObject entity : entities) {
-            EntitySnapshot snapshot = initialSnapshots.get(entity.getId());
-            if (snapshot != null) {
-                entity.setX(snapshot.x);
-                entity.setY(snapshot.y);
-                entity.setWidth(snapshot.width);
-                entity.setHeight(snapshot.height);
-                // Restaura a visibilidade original: scripts podem esconder objetos
-                // durante o Play (cutscenes/diretores). Sem isto o estado invisivel
-                // vazava para o editor e o auto-save persistia a cena inteira
-                // invisivel, deixando o viewport em branco ao reabrir o projeto.
-                entity.setVisible(snapshot.visible);
-            }
-        }
+        playModeSnapshot.restore(this, entityQueue, runtimeObjects);
     }
 
     /**
@@ -896,85 +855,75 @@ public class Game extends Canvas implements LoopTarget {
         return gameState == GameState.PLAYING || gameState == GameState.PAUSED;
     }
 
-    private java.util.List<GameObject> entities = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private java.util.List<GameObject> entities = entityQueue.liveList();
 
     // synchronized no mesmo monitor de render()/renderWorldTo(): a simulacao roda
     // na thread do loop do jogo (Game.run) enquanto o editor JavaFX renderiza na
     // thread do AnimationTimer. Sem exclusao mutua, o render podia ler um objeto
     // com x ja atualizado e y ainda antigo (frame "rasgado"). Ver Fase A do plano.
     public synchronized void tick() {
-        // Update Input system
         Input.update();
 
-        // Update UI Canvas (even in editing mode for preview)
         if (uiCanvas != null) {
             uiCanvas.update();
         }
 
-        // Only update objects if in PLAYING state
         if (gameState == GameState.PLAYING) {
-            // Passo 1: fixa o transform anterior de TODAS as entidades (inclusive as
-            // paradas) antes de qualquer atualizacao, base da interpolacao de render.
-            for (int i = 0; i < entities.size(); i++) {
-                entities.get(i).capturePreviousTransform();
-            }
-            // Passo 2: avanca a simulacao.
-            for (int i = 0; i < entities.size(); i++) {
-                GameObject entity = entities.get(i);
-                entity.tick();
-
-                // Advance sprite animation (fixed 60 ticks/sec step)
-                entity.tickAnimator(1.0 / 60.0);
-
-                // Executar scripts anexados ao objeto
-                entity.tickScripts();
-
-                // Componentes NAO-script (Collider/Health/futuros) tambem avancam —
-                // antes deste hook o update(dt) deles nunca era chamado pelo loop.
-                entity.tickComponents(1.0f / 60.0f);
-            }
-
-            // Resolve limites/barreiras do World para objetos com worldCollision.
-            // Usa o transform anterior (prevX/prevY) como origem do movimento.
-            if (world != null && world.isActive()) {
-                for (int i = 0; i < entities.size(); i++) {
-                    GameObject e = entities.get(i);
-                    if (!e.isWorldCollision() || e instanceof Camera) continue;
-                    double[] r = world.resolveMovement(e.getPrevX(), e.getPrevY(),
-                            e.getX(), e.getY(), e.getWidth(), e.getHeight());
-                    e.setX(r[0]);
-                    e.setY(r[1]);
+            List<GameObject> tickEntities = entityQueue.beginTick();
+            try {
+                // Passo 1: fixa o transform anterior antes de qualquer atualizacao.
+                for (int i = 0; i < tickEntities.size(); i++) {
+                    tickEntities.get(i).capturePreviousTransform();
                 }
-            }
+                // Passo 2: avanca simulacao respeitando remocoes na fronteira do tick.
+                for (int i = 0; i < tickEntities.size(); i++) {
+                    GameObject entity = tickEntities.get(i);
+                    if (entityQueue.isRemovedThisTick(entity)) continue;
+                    entity.tick();
+                    if (entityQueue.isRemovedThisTick(entity)) continue;
 
-            // Filhos seguem os pais: recomputa o mundo dos objetos parenteados a
-            // partir do pai + offset local, em ordem pai-antes-filho. Feito ANTES
-            // da colisao para que os filhos ja estejam na posicao final do frame.
-            syncHierarchy();
+                    entity.tickAnimator(1.0 / 60.0);
+                    if (entityQueue.isRemovedThisTick(entity)) continue;
 
-            // Run collision detection using the advanced collision system
-            if (collisionManager != null) {
-                collisionManager.update();
-            }
+                    entity.tickScripts();
+                    if (entityQueue.isRemovedThisTick(entity)) continue;
 
-            // Avanca os comportamentos nativos da camera ativa (follow/shake/bounds).
-            Camera activeCam = getActiveCamera();
-            if (activeCam != null) {
-                activeCam.update(1.0 / 60.0);
-                // Limites do mundo mandam na camera: ela nao mostra alem do mapa.
-                // Clampe DIRETO na posicao final (funciona com follow, shake ou
-                // posicionamento manual por script — independe de cam.update()).
-                if (world != null && world.hasBounds()) {
-                    clampCameraToWorld(activeCam);
+                    entity.tickComponents(1.0f / 60.0f);
                 }
-            }
 
-            // Marca o instante do tick para o calculo do alpha de interpolacao.
-            lastTickNanos = System.nanoTime();
-            
-            // Processa os sinais pendentes no dispatcher da cena e no bus global
-            if (sceneSignalDispatcher != null) sceneSignalDispatcher.processPendingSignals();
-            if (gameSignalBus != null) gameSignalBus.processGlobalSignals();
+                if (world != null && world.isActive()) {
+                    for (int i = 0; i < tickEntities.size(); i++) {
+                        GameObject e = tickEntities.get(i);
+                        if (entityQueue.isRemovedThisTick(e)) continue;
+                        if (!e.isWorldCollision() || e instanceof Camera) continue;
+                        double[] r = world.resolveMovement(e.getPrevX(), e.getPrevY(),
+                                e.getX(), e.getY(), e.getWidth(), e.getHeight());
+                        e.setX(r[0]);
+                        e.setY(r[1]);
+                    }
+                }
+
+                syncHierarchy();
+
+                if (collisionManager != null) {
+                    collisionManager.update();
+                }
+
+                Camera activeCam = getActiveCamera();
+                if (activeCam != null) {
+                    activeCam.update(1.0 / 60.0);
+                    if (world != null && world.hasBounds()) {
+                        clampCameraToWorld(activeCam);
+                    }
+                }
+
+                lastTickNanos = System.nanoTime();
+
+                if (sceneSignalDispatcher != null) sceneSignalDispatcher.processPendingSignals();
+                if (gameSignalBus != null) gameSignalBus.processGlobalSignals();
+            } finally {
+                entityQueue.commitTick();
+            }
         }
     }
 
@@ -1571,42 +1520,20 @@ public class Game extends Canvas implements LoopTarget {
         return currentTool;
     }
 
-    public void addEntity(GameObject entity) {
-        this.entities.add(entity);
+    public synchronized void addEntity(GameObject entity) {
+        entityQueue.add(entity);
     }
 
-    public void removeEntity(GameObject entity) {
-        this.entities.remove(entity);
-        // Também remover da lista de objetos de runtime (se existir)
-        this.runtimeObjects.remove(entity);
-        
-        // Expurgar conexões de eventos da entidade na cena atual
-        if (this.sceneSignalDispatcher != null) {
-            this.sceneSignalDispatcher.purgeEntityConnections(entity.getId());
-        }
-        // Expurgar conexões globais dos scripts atachados
-        if (this.gameSignalBus != null) {
-            for (Component comp : entity.getComponents()) {
-                if (comp instanceof IgnisScript) {
-                    this.gameSignalBus.disconnectAllForInstance(comp);
-                }
-            }
+    public synchronized void removeEntity(GameObject entity) {
+        if (entityQueue.remove(entity, this)) {
+            this.runtimeObjects.remove(entity);
         }
     }
 
-    public void clearEntities() {
-        // Scene changes retire every script at once. Detach them before dropping
-        // the entity list so global receivers cannot survive into the next scene.
-        for (GameObject entity : new java.util.ArrayList<>(this.entities)) {
-            for (Component component : new java.util.ArrayList<>(entity.getComponents())) {
-                if (component instanceof IgnisScript script) {
-                    script.onDetach();
-                }
-            }
-        }
-        this.entities.clear();
+    public synchronized void clearEntities() {
+        entityQueue.clear(this);
         this.runtimeObjects.clear();
-        this.sceneSignalDispatcher = new SceneSignalDispatcher(); // Reset scene connections
+        this.sceneSignalDispatcher = new SceneSignalDispatcher();
     }
 
     public java.util.List<GameObject> getEntities() {
