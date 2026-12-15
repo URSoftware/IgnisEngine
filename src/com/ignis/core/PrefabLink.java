@@ -54,6 +54,15 @@ public class PrefabLink {
         overriddenProperties.clear();
     }
 
+    public void replaceOverrides(Set<String> newOverrides) {
+        overriddenProperties.clear();
+        if (newOverrides != null) {
+            for (String prop : newOverrides) {
+                setOverride(prop);
+            }
+        }
+    }
+
     public Set<String> getOverriddenProperties() {
         return Collections.unmodifiableSet(overriddenProperties);
     }

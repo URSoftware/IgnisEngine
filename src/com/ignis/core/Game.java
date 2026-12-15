@@ -122,7 +122,7 @@ public class Game extends Canvas implements LoopTarget {
         PAUSED // World paused
     }
  
-    private GameState gameState = GameState.EDITING;
+    private volatile GameState gameState = GameState.EDITING;
  
     // Fila de mutacoes por tick e snapshot completo de Play/Stop.
     private final EntityMutationQueue entityQueue = new EntityMutationQueue();
@@ -484,7 +484,8 @@ public class Game extends Canvas implements LoopTarget {
             return null;
         }
         
-        java.util.List<GameObject> tree = prefabManager.instantiatePrefabTree(prefabName, x, y);
+        java.util.List<GameObject> tree = prefabManager.instantiatePrefabTree(
+                prefabName, Double.valueOf(x), Double.valueOf(y));
         GameObject instance = tree.isEmpty() ? null : tree.get(0);
 
         if (instance != null) {
@@ -773,7 +774,7 @@ public class Game extends Canvas implements LoopTarget {
         playWorld(false);
     }
 
-    private void playWorld(boolean compileScripts) {
+    private synchronized void playWorld(boolean compileScripts) {
         if (gameState == GameState.EDITING) {
             // Save snapshot of all objects
             saveInitialSnapshots();
@@ -796,7 +797,7 @@ public class Game extends Canvas implements LoopTarget {
      * Pauses world simulation
      * Keeps objects at current positions
      */
-    public void pauseWorld() {
+    public synchronized void pauseWorld() {
         if (gameState == GameState.PLAYING) {
             gameState = GameState.PAUSED;
             
@@ -808,7 +809,7 @@ public class Game extends Canvas implements LoopTarget {
     /**
      * Resumes world simulation after pause
      */
-    public void resumeWorld() {
+    public synchronized void resumeWorld() {
         if (gameState == GameState.PAUSED) {
             gameState = GameState.PLAYING;
             
@@ -835,10 +836,6 @@ public class Game extends Canvas implements LoopTarget {
 
     private void saveInitialSnapshots() {
         playModeSnapshot.capture(this);
-    }
-
-    private void restoreInitialSnapshots() {
-        playModeSnapshot.restore(this, entityQueue, runtimeObjects);
     }
 
     /**
@@ -1546,7 +1543,7 @@ public class Game extends Canvas implements LoopTarget {
      * @param entity The entity to move
      * @param newIndex The new index position
      */
-    public void moveEntityToIndex(GameObject entity, int newIndex) {
+    public synchronized void moveEntityToIndex(GameObject entity, int newIndex) {
         if (entity == null || !entities.contains(entity)) return;
         
         int currentIndex = entities.indexOf(entity);

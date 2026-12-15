@@ -74,8 +74,15 @@ public class IgnisProjectIO {
          * @throws IOException In case of IO error
          */
         public static void save(Project project, File ignisFile) throws IOException {
+            if (ignisFile == null) {
+                throw new IllegalArgumentException("ignisFile cannot be null");
+            }
             File projectsRoot = getProjectsRootFolder();
-            String projectName = ignisFile.getName().replace(".ignis", "");
+            String projectName = ignisFile.getName().replaceFirst("(?i)\\.ignis$", "").trim();
+            if (projectName.isEmpty() || ".".equals(projectName) || "..".equals(projectName)
+                    || projectName.contains("/") || projectName.contains("\\")) {
+                throw new IOException("Nome de projeto invalido para gravacao: " + ignisFile.getName());
+            }
 
             // Respeita projetos ja ancorados fora de <user.dir>/projects/ (ex: repos externos),
             // mantendo o fallback legado para Save As / criacao em projects/<nome>/.
@@ -86,6 +93,13 @@ public class IgnisProjectIO {
             File projectMainFolder = anchoredExternal
                     ? targetParent
                     : new File(projectsRoot, projectName);
+            if (!anchoredExternal) {
+                String rootCanon = projectsRoot.getCanonicalPath();
+                String targetCanon = projectMainFolder.getCanonicalPath();
+                if (!targetCanon.equals(rootCanon) && !targetCanon.startsWith(rootCanon + File.separator)) {
+                    throw new IOException("Destino de projeto escapou da pasta projects/: " + projectName);
+                }
+            }
             if (!projectMainFolder.exists()) {
                 projectMainFolder.mkdirs();
             }

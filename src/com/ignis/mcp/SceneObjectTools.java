@@ -110,7 +110,7 @@ final class SceneObjectTools {
                 int h = args.optInt("height", 64);
                 GameObject go = reg.newShape(args.optString("type", "square"), name, x, y, w, h);
                 reg.liveGame.addEntity(go);
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Objeto criado: " + name + " (" + go.getClass().getSimpleName() + ") @ ("
                         + (int) x + "," + (int) y + ") " + w + "x" + h;
             });
@@ -132,7 +132,7 @@ final class SceneObjectTools {
                     args.has("y") ? args.optDouble("y") : null,
                     args.has("width") ? args.optInt("width") : null,
                     args.has("height") ? args.optInt("height") : null,
-                    args.has("rotation") ? args.optDouble("rotation") : null));
+                    args.has("rotation") ? args.optDouble("rotation") : null).message);
 
         // set_object_sprite
         Map<String, String> spriteProps = new LinkedHashMap<>();
@@ -147,7 +147,7 @@ final class SceneObjectTools {
                 String path = args.optString("path", "");
                 if (reg.resolveInProject(path) == null) return "Erro: path invalido (caminho fora do projeto): " + path;
                 go.setSpritePath(path);
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Sprite definido para " + go.getName() + ": " + path;
             });
 
@@ -183,7 +183,7 @@ final class SceneObjectTools {
                     return "Erro: informe (x,y,w,h) para retangulo OU (col,row,tileW,tileH) para grade.";
                 }
                 go.setSpritePath(composed);
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Regiao de sprite definida para " + go.getName() + ": " + composed;
             });
 
@@ -215,7 +215,7 @@ final class SceneObjectTools {
                         go.getScriptNames().add(scriptName); // preserva o anexo sem instancia
                     }
                 }
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Script '" + scriptName + "' anexado a " + go.getName();
             });
 
@@ -223,7 +223,7 @@ final class SceneObjectTools {
         reg.add("delete_object",
             "Remove um GameObject da cena ativa pelo nome.",
             IgnisToolRegistry.schemaWith(Map.of("name", "Nome do objeto a remover"), List.of("name")),
-            args -> reg.sceneEditService().deleteObject(args.optString("name", "")));
+            args -> reg.sceneEditService().deleteObject(args.optString("name", "")).message);
 
         // play_game
         reg.add("play_game",
@@ -286,7 +286,7 @@ final class SceneObjectTools {
                 if (child.getParent() != parent) {
                     return "Erro: parentear criaria um ciclo (o pai e descendente do filho).";
                 }
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return child.getName() + " agora e filho de " + parent.getName();
             });
 
@@ -298,7 +298,7 @@ final class SceneObjectTools {
                 GameObject go = reg.findObject(args.optString("name", ""));
                 if (go == null) return "Erro: objeto nao encontrado: " + args.optString("name", "");
                 go.clearParent();
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return go.getName() + " nao tem mais pai.";
             });
 
@@ -418,7 +418,7 @@ final class SceneObjectTools {
             + "Recusa nome vazio ou ja usado; referencias autorais por nome devem ser validadas depois.",
             IgnisToolRegistry.schemaWith(renameProps, List.of("name", "newName")),
             args -> reg.sceneEditService().renameObject(
-                    args.optString("name", ""), args.optString("newName", "")));
+                    args.optString("name", ""), args.optString("newName", "")).message);
 
         // set_object_metadata
         Map<String, String> metadataProps = new LinkedHashMap<>();
@@ -431,7 +431,7 @@ final class SceneObjectTools {
             args -> reg.sceneEditService().setMetadata(
                     args.optString("name", ""),
                     args.has("tag") ? args.optString("tag", "") : null,
-                    args.has("layer") ? args.optString("layer", "") : null));
+                    args.has("layer") ? args.optString("layer", "") : null).message);
 
         // set_object_visible
         reg.add("set_object_visible",
@@ -439,7 +439,7 @@ final class SceneObjectTools {
             IgnisToolRegistry.schemaWith(new LinkedHashMap<>(Map.of("name", "Nome do objeto", "visible", "true para mostrar, false para esconder")),
                     List.of("name", "visible")),
             args -> reg.sceneEditService().setVisible(
-                    args.optString("name", ""), args.optBoolean("visible", true)));
+                    args.optString("name", ""), args.optBoolean("visible", true)).message);
 
         // set_object_name_color
         reg.add("set_object_name_color",
@@ -449,7 +449,7 @@ final class SceneObjectTools {
                 GameObject go = reg.findObject(args.optString("name", ""));
                 if (go == null) return "Erro: objeto nao encontrado: " + args.optString("name", "");
                 go.setNameColor(IgnisToolRegistry.safeColor(args.optString("color", ""), Color.WHITE));
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Cor do nome atualizada: " + go.getName();
             });
 
@@ -480,7 +480,7 @@ final class SceneObjectTools {
                             return "Erro: 'position' deve ser top/bottom/up/down ou um zIndex numerico.";
                         }
                 }
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "zIndex de " + go.getName() + " -> " + go.getZIndex();
             });
 
@@ -503,7 +503,7 @@ final class SceneObjectTools {
                 if (args.has("flipY")) go.setFlipY(args.optBoolean("flipY"));
                 if (args.has("scaleX")) go.setScaleX(args.optDouble("scaleX"));
                 if (args.has("scaleY")) go.setScaleY(args.optDouble("scaleY"));
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Visual atualizado: " + go.getName() + " (opacity=" + go.getOpacity()
                         + " flipX=" + go.isFlipX() + " flipY=" + go.isFlipY()
                         + " scaleX=" + go.getScaleX() + " scaleY=" + go.getScaleY() + ")";
@@ -632,7 +632,7 @@ final class SceneObjectTools {
                 String scriptName = args.optString("scriptName", "");
                 if (!go.getScriptNames().contains(scriptName)) return "Erro: script nao anexado: " + scriptName;
                 go.removeScriptByName(scriptName);
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Script removido: " + scriptName + " de " + go.getName();
             });
 
@@ -646,7 +646,7 @@ final class SceneObjectTools {
                 if (!args.optBoolean("preserveCameras", true)) {
                     for (Camera c : new ArrayList<>(reg.liveGame.getCameras())) reg.liveGame.removeCamera(c);
                 }
-                if (reg.refreshHook != null) reg.refreshHook.run();
+                reg.afterSceneEdit();
                 return "Cena limpa.";
             });
     }

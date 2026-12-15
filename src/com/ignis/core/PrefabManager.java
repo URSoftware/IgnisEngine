@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,37 +74,44 @@ public class PrefabManager {
     }
 
     public GameObject instantiatePrefab(String prefabName) {
-        return instantiatePrefab(prefabName, -1, -1);
+        List<GameObject> tree = instantiatePrefabTree(prefabName, null, null);
+        return tree.isEmpty() ? null : tree.get(0);
     }
 
     public GameObject instantiatePrefab(String prefabName, double x, double y) {
-        List<GameObject> tree = instantiatePrefabTree(prefabName, x, y);
+        List<GameObject> tree = instantiatePrefabTree(prefabName, Double.valueOf(x), Double.valueOf(y));
         return tree.isEmpty() ? null : tree.get(0);
+    }
+
+    public List<GameObject> instantiatePrefabTree(String prefabName, double x, double y) {
+        return instantiatePrefabTree(prefabName, Double.valueOf(x), Double.valueOf(y));
     }
 
     /**
      * Instancia o prefab e toda a sua subarvore de filhos ({@code children}),
      * retornando o objeto raiz na posicao 0 seguido dos descendentes.
+     * Coordenadas {@code null} preservam a posicao salva no template.
      */
-    public List<GameObject> instantiatePrefabTree(String prefabName, double x, double y) {
+    public List<GameObject> instantiatePrefabTree(String prefabName, Double x, Double y) {
         if (prefabName == null || prefabName.trim().isEmpty()) {
-            return PrefabCodec.emptyChildren();
+            return Collections.emptyList();
         }
-        File prefabFile = prefabFile(prefabName);
+        String cleanName = sanitizeName(prefabName);
+        File prefabFile = prefabFile(cleanName);
         if (!prefabFile.exists()) {
             IgnisLogger.error("Prefab not found: " + prefabName);
-            return PrefabCodec.emptyChildren();
+            return Collections.emptyList();
         }
         try {
             JSONObject prefabJson = prefabJson(prefabFile);
             List<GameObject> tree = PrefabCodec.deserializeTree(prefabJson, game, scriptManager, x, y);
             if (!tree.isEmpty()) {
                 GameObject root = tree.get(0);
-                PrefabLink link = new PrefabLink(prefabName);
-                if (x >= 0) {
+                PrefabLink link = new PrefabLink(cleanName);
+                if (x != null) {
                     link.setOverride("x");
                 }
-                if (y >= 0) {
+                if (y != null) {
                     link.setOverride("y");
                 }
                 root.setPrefabLink(link);
@@ -111,7 +119,7 @@ public class PrefabManager {
             return tree;
         } catch (Exception e) {
             IgnisLogger.error("Failed to instantiate prefab: " + e.getMessage(), e);
-            return PrefabCodec.emptyChildren();
+            return Collections.emptyList();
         }
     }
 
@@ -122,17 +130,18 @@ public class PrefabManager {
         if (game == null || game.getEntities() == null || prefabName == null) {
             return;
         }
-        File prefabFile = prefabFile(prefabName);
+        String cleanName = sanitizeName(prefabName);
+        File prefabFile = prefabFile(cleanName);
         if (!prefabFile.exists()) {
             return;
         }
         try {
             // Propagacao explicita sempre reler do disco mesmo com mtime inalterado.
-            invalidatePrefabCache(prefabName);
+            invalidatePrefabCache(cleanName);
             JSONObject prefabJson = prefabJson(prefabFile);
 
             for (GameObject obj : game.getEntities()) {
-                if (obj.isPrefabInstance() && prefabName.equals(obj.getPrefabLink().getPrefabName())) {
+                if (obj.isPrefabInstance() && cleanName.equals(obj.getPrefabLink().getPrefabName())) {
                     PrefabLink link = obj.getPrefabLink();
                     PrefabPropertyRegistry.applyNonOverriddenRootProperties(obj, link, prefabJson);
                     PrefabCodec.applyComponentsFromPrefab(obj, link, prefabJson, true);

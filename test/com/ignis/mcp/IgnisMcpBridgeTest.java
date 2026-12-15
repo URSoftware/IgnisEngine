@@ -109,6 +109,12 @@ class IgnisMcpBridgeTest {
         worker.start();
         assertTrue(started.await(3, TimeUnit.SECONDS));
         worker.interrupt();
+        long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (worker.getState() != Thread.State.WAITING
+                && worker.getState() != Thread.State.TIMED_WAITING
+                && System.nanoTime() < waitDeadline) {
+            Thread.onSpinWait();
+        }
         try {
             assertTrue(worker.isAlive());
         } finally {

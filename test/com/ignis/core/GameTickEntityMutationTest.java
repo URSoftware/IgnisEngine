@@ -100,9 +100,11 @@ class GameTickEntityMutationTest {
         game.playWorldWithPreparedScripts();
 
         game.tick();
-        game.stopWorld();
+        // Enfileira e drena o sinal ainda em PLAYING (antes de stopWorld) para provar
+        // que removeEntity desconectou o listener e nao apenas pulou sinais em EDITING.
         game.getSignalBus().enqueueGlobal("ping", "x");
         game.tick();
+        game.stopWorld();
 
         // 1 detach no DetachSpyComponent + 1 detach no listener = 2 no total (nunca 4).
         assertEquals(2, spy.detachCount.get());

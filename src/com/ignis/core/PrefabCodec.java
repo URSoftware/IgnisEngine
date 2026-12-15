@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -122,7 +121,7 @@ final class PrefabCodec {
 
     static List<GameObject> deserializeTree(
             JSONObject json, Game game, ScriptManager scriptManager,
-            double overrideX, double overrideY) {
+            Double overrideX, Double overrideY) {
         List<GameObject> created = new ArrayList<>();
         Set<String> reservedNames = collectExistingNames(game);
         deserializeNode(json, game, scriptManager, overrideX, overrideY, null, reservedNames, created);
@@ -131,7 +130,7 @@ final class PrefabCodec {
 
     private static GameObject deserializeNode(
             JSONObject json, Game game, ScriptManager scriptManager,
-            double overrideX, double overrideY, GameObject parent,
+            Double overrideX, Double overrideY, GameObject parent,
             Set<String> reservedNames, List<GameObject> created) {
         String type = json.getString("type");
         GameObject object = EntityFactory.create(type);
@@ -142,8 +141,9 @@ final class PrefabCodec {
         object.setName(uniqueName);
 
         JSONObject transform = json.getJSONObject("transform");
-        object.setX(overrideX >= 0 ? overrideX : transform.getDouble("x"));
-        object.setY(overrideY >= 0 ? overrideY : transform.getDouble("y"));
+        // Null indica ausencia de override posicional, permitindo coordenadas negativas validas em 2D.
+        object.setX(overrideX != null ? overrideX : transform.getDouble("x"));
+        object.setY(overrideY != null ? overrideY : transform.getDouble("y"));
         object.setRotation(transform.optDouble("rotation", 0.0));
         object.setWidth(transform.getInt("width"));
         object.setHeight(transform.getInt("height"));
@@ -184,7 +184,7 @@ final class PrefabCodec {
             for (int i = 0; i < children.length(); i++) {
                 JSONObject childJson = children.optJSONObject(i);
                 if (childJson != null) {
-                    deserializeNode(childJson, game, scriptManager, -1, -1, object, reservedNames, created);
+                    deserializeNode(childJson, game, scriptManager, null, null, object, reservedNames, created);
                 }
             }
         }
@@ -341,9 +341,5 @@ final class PrefabCodec {
             counter++;
         }
         return cleaned + " (Clone " + counter + ")";
-    }
-
-    static List<GameObject> emptyChildren() {
-        return Collections.emptyList();
     }
 }

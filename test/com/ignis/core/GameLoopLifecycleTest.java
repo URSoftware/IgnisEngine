@@ -121,8 +121,10 @@ class GameLoopLifecycleTest {
         Thread stopper = new Thread(loop::stop, "async-stopper");
         stopper.start();
 
+        CountDownLatch restarterEntered = new CountDownLatch(1);
         AtomicReference<Thread> restartedThread = new AtomicReference<>();
         Thread restarter = new Thread(() -> {
+            restarterEntered.countDown();
             loop.start();
             restartedThread.set(loop.activeThread());
         }, "async-restarter");
@@ -133,6 +135,18 @@ class GameLoopLifecycleTest {
         }
         assertFalse(loop.isRunning());
         restarter.start();
+        assertTrue(restarterEntered.await(3, TimeUnit.SECONDS));
+
+        // Aguarda restarter entrar em espera dentro de loop.start() antes de liberar firstThread.
+        long blockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (restarter.getState() != Thread.State.WAITING
+                && restarter.getState() != Thread.State.TIMED_WAITING
+                && restarter.getState() != Thread.State.BLOCKED
+                && System.nanoTime() < blockDeadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(1, enteredSecondRun.getCount(),
+                "segunda execucao nao pode comecar enquanto a primeira thread ainda nao terminou");
 
         releaseFirstTick.countDown();
         stopper.join(3000);

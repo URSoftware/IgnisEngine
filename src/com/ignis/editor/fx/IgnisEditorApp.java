@@ -1844,7 +1844,9 @@ public class IgnisEditorApp extends Application {
     void applySelectedPrefabOverrides() {
         com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().applyOverrides(selected);
         if (!res.ok) {
-            setStatus("Nenhuma instância de prefab selecionada.");
+            setStatus(selected == null || !selected.isPrefabInstance()
+                    ? "Nenhuma instância de prefab selecionada."
+                    : res.message);
             return;
         }
         setStatus(res.message);
@@ -1853,7 +1855,9 @@ public class IgnisEditorApp extends Application {
     void revertSelectedPrefabOverrides() {
         com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().revertInstance(selected);
         if (!res.ok) {
-            setStatus("Nenhuma instância de prefab selecionada.");
+            setStatus(selected == null || !selected.isPrefabInstance()
+                    ? "Nenhuma instância de prefab selecionada."
+                    : res.message);
             return;
         }
         setStatus("Instância revertida para o Prefab base.");
@@ -1862,7 +1866,9 @@ public class IgnisEditorApp extends Application {
     void unpackSelectedPrefab() {
         com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().unpack(selected);
         if (!res.ok) {
-            setStatus("Nenhuma instância de prefab selecionada.");
+            setStatus(selected == null || !selected.isPrefabInstance()
+                    ? "Nenhuma instância de prefab selecionada."
+                    : res.message);
             return;
         }
         setStatus(res.message);

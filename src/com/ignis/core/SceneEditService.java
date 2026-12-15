@@ -6,9 +6,29 @@ import java.util.Set;
 
 /**
  * Servico de casos de uso para mutacoes basicas de {@link GameObject} compartilhado
- * entre Editor JavaFX e MCP, unificando validacao, refresh e {@link UndoSink}.
+ * entre consumidores (MCP/Editor), unificando validacao, refresh e {@link UndoSink}.
  */
 public final class SceneEditService {
+
+    public static final class OperationResult {
+        public final boolean ok;
+        public final String message;
+        public final GameObject target;
+
+        private OperationResult(boolean ok, String message, GameObject target) {
+            this.ok = ok;
+            this.message = message;
+            this.target = target;
+        }
+
+        static OperationResult ok(String message, GameObject target) {
+            return new OperationResult(true, message, target);
+        }
+
+        static OperationResult error(String message) {
+            return new OperationResult(false, message, null);
+        }
+    }
 
     private final Game game;
     private final UndoSink undoSink;
@@ -20,28 +40,28 @@ public final class SceneEditService {
         this.afterEditHook = afterEditHook != null ? afterEditHook : () -> { };
     }
 
-    public String renameObject(String currentName, String newName) {
+    public OperationResult renameObject(String currentName, String newName) {
         if (game == null) {
-            return "Erro: editor nao disponivel.";
+            return OperationResult.error("Erro: editor nao disponivel.");
         }
         String cur = currentName == null ? "" : currentName.trim();
         String targetName = newName == null ? "" : newName.trim();
         if (cur.isEmpty()) {
-            return "Erro: 'name' obrigatorio.";
+            return OperationResult.error("Erro: 'name' obrigatorio.");
         }
         if (targetName.isEmpty()) {
-            return "Erro: 'newName' obrigatorio e nao pode ser vazio.";
+            return OperationResult.error("Erro: 'newName' obrigatorio e nao pode ser vazio.");
         }
         GameObject go = findByName(cur);
         if (go == null) {
-            return "Erro: objeto nao encontrado: " + cur;
+            return OperationResult.error("Erro: objeto nao encontrado: " + cur);
         }
         if (cur.equals(targetName)) {
-            return "Sem mudanca: objeto ja se chama " + targetName;
+            return OperationResult.ok("Sem mudanca: objeto ja se chama " + targetName, go);
         }
         GameObject collision = findByName(targetName);
         if (collision != null && collision != go) {
-            return "Erro: ja existe objeto com o nome: " + targetName;
+            return OperationResult.error("Erro: ja existe objeto com o nome: " + targetName);
         }
         String id = go.getId();
         go.setName(targetName);
@@ -56,16 +76,17 @@ public final class SceneEditService {
                     go.setName(targetName);
                     afterEditHook.run();
                 });
-        return "Objeto renomeado: " + cur + " -> " + targetName + " (id preservado: " + id + ")";
+        return OperationResult.ok(
+                "Objeto renomeado: " + cur + " -> " + targetName + " (id preservado: " + id + ")", go);
     }
 
-    public String setMetadata(String name, String newTag, String newLayer) {
+    public OperationResult setMetadata(String name, String newTag, String newLayer) {
         GameObject go = findByName(name);
         if (go == null) {
-            return "Erro: objeto nao encontrado: " + (name == null ? "" : name);
+            return OperationResult.error("Erro: objeto nao encontrado: " + (name == null ? "" : name));
         }
         if (newTag == null && newLayer == null) {
-            return "Erro: informe ao menos 'tag' ou 'layer'.";
+            return OperationResult.error("Erro: informe ao menos 'tag' ou 'layer'.");
         }
         String oldTag = go.getTag();
         String oldLayer = go.getLayer();
@@ -100,15 +121,15 @@ public final class SceneEditService {
                     restoreOverrides(go, newOverrides);
                     afterEditHook.run();
                 });
-        return "Metadados atualizados: " + go.getName()
-                + " (tag='" + go.getTag() + "', layer='" + go.getLayer() + "')";
+        return OperationResult.ok("Metadados atualizados: " + go.getName()
+                + " (tag='" + go.getTag() + "', layer='" + go.getLayer() + "')", go);
     }
 
-    public String setTransform(
+    public OperationResult setTransform(
             String name, Double x, Double y, Integer width, Integer height, Double rotation) {
         GameObject go = findByName(name);
         if (go == null) {
-            return "Erro: objeto nao encontrado: " + (name == null ? "" : name);
+            return OperationResult.error("Erro: objeto nao encontrado: " + (name == null ? "" : name));
         }
         double oldX = go.getX();
         double oldY = go.getY();
@@ -153,13 +174,13 @@ public final class SceneEditService {
                     applyTransform(go, newX, newY, newW, newH, newRot, newOverrides);
                     afterEditHook.run();
                 });
-        return "Transform atualizado: " + go.getName();
+        return OperationResult.ok("Transform atualizado: " + go.getName(), go);
     }
 
-    public String setVisible(String name, boolean visible) {
+    public OperationResult setVisible(String name, boolean visible) {
         GameObject go = findByName(name);
         if (go == null) {
-            return "Erro: objeto nao encontrado: " + (name == null ? "" : name);
+            return OperationResult.error("Erro: objeto nao encontrado: " + (name == null ? "" : name));
         }
         boolean oldVisible = go.isVisible();
         Set<String> oldOverrides = captureOverrides(go);
@@ -179,17 +200,17 @@ public final class SceneEditService {
                     restoreOverrides(go, newOverrides);
                     afterEditHook.run();
                 });
-        return (visible ? "Visivel: " : "Escondido: ") + go.getName();
+        return OperationResult.ok((visible ? "Visivel: " : "Escondido: ") + go.getName(), go);
     }
 
-    public String deleteObject(String name) {
+    public OperationResult deleteObject(String name) {
         if (game == null) {
-            return "Erro: editor nao disponivel.";
+            return OperationResult.error("Erro: editor nao disponivel.");
         }
         String trimmed = name == null ? "" : name.trim();
         GameObject go = findByName(trimmed);
         if (go == null) {
-            return "Erro: objeto nao encontrado: " + trimmed;
+            return OperationResult.error("Erro: objeto nao encontrado: " + trimmed);
         }
         List<GameObject> entities = game.getEntities();
         int originalIndex = entities.indexOf(go);
@@ -209,6 +230,7 @@ public final class SceneEditService {
                     }
                     for (Component comp : go.getComponents()) {
                         if (!(comp instanceof IgnisScript)) {
+                            // Restaura registro de componentes nativos (ex: ColliderComponent) apos onDetach.
                             comp.awake();
                         }
                     }
@@ -218,7 +240,7 @@ public final class SceneEditService {
                     removeEntityFromGame(go, wasCamera);
                     afterEditHook.run();
                 });
-        return "Objeto removido: " + trimmed;
+        return OperationResult.ok("Objeto removido: " + trimmed, go);
     }
 
     private void applyTransform(
@@ -262,13 +284,8 @@ public final class SceneEditService {
     }
 
     private static void restoreOverrides(GameObject go, Set<String> overrides) {
-        if (!go.isPrefabInstance()) {
-            return;
-        }
-        PrefabLink link = go.getPrefabLink();
-        link.clearAllOverrides();
-        for (String key : overrides) {
-            link.setOverride(key);
+        if (go.isPrefabInstance()) {
+            go.getPrefabLink().replaceOverrides(overrides);
         }
     }
 }

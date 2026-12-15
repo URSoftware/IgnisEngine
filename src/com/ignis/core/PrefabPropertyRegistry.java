@@ -29,66 +29,11 @@ final class PrefabPropertyRegistry {
 
     private static Map<String, PropertyAdapter> buildRootDescriptors() {
         Map<String, PropertyAdapter> map = new LinkedHashMap<>();
-        map.put("x", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                JSONObject transform = json.optJSONObject("transform");
-                return transform != null && transform.has("x");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setX(json.getJSONObject("transform").getDouble("x"));
-            }
-        });
-        map.put("y", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                JSONObject transform = json.optJSONObject("transform");
-                return transform != null && transform.has("y");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setY(json.getJSONObject("transform").getDouble("y"));
-            }
-        });
-        map.put("rotation", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                JSONObject transform = json.optJSONObject("transform");
-                return transform != null && transform.has("rotation");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setRotation(json.getJSONObject("transform").getDouble("rotation"));
-            }
-        });
-        map.put("width", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                JSONObject transform = json.optJSONObject("transform");
-                return transform != null && transform.has("width");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setWidth(json.getJSONObject("transform").getInt("width"));
-            }
-        });
-        map.put("height", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                JSONObject transform = json.optJSONObject("transform");
-                return transform != null && transform.has("height");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setHeight(json.getJSONObject("transform").getInt("height"));
-            }
-        });
+        map.put("x", transformDouble("x", GameObject::setX));
+        map.put("y", transformDouble("y", GameObject::setY));
+        map.put("rotation", transformDouble("rotation", GameObject::setRotation));
+        map.put("width", transformInt("width", GameObject::setWidth));
+        map.put("height", transformInt("height", GameObject::setHeight));
         map.put("zIndex", new PropertyAdapter() {
             @Override
             public boolean isPresentIn(JSONObject json) {
@@ -128,29 +73,56 @@ final class PrefabPropertyRegistry {
                 target.setSpritePath(path);
             }
         });
-        map.put("tag", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                return json.has("tag");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setTag(json.getString("tag"));
-            }
-        });
-        map.put("layer", new PropertyAdapter() {
-            @Override
-            public boolean isPresentIn(JSONObject json) {
-                return json.has("layer");
-            }
-
-            @Override
-            public void apply(GameObject target, JSONObject json) {
-                target.setLayer(json.getString("layer"));
-            }
-        });
+        map.put("tag", rootString("tag", GameObject::setTag));
+        map.put("layer", rootString("layer", GameObject::setLayer));
         return Collections.unmodifiableMap(map);
+    }
+
+    private static PropertyAdapter transformDouble(
+            String key, java.util.function.BiConsumer<GameObject, Double> setter) {
+        return new PropertyAdapter() {
+            @Override
+            public boolean isPresentIn(JSONObject json) {
+                JSONObject transform = json.optJSONObject("transform");
+                return transform != null && transform.has(key);
+            }
+
+            @Override
+            public void apply(GameObject target, JSONObject json) {
+                setter.accept(target, json.getJSONObject("transform").getDouble(key));
+            }
+        };
+    }
+
+    private static PropertyAdapter transformInt(
+            String key, java.util.function.ObjIntConsumer<GameObject> setter) {
+        return new PropertyAdapter() {
+            @Override
+            public boolean isPresentIn(JSONObject json) {
+                JSONObject transform = json.optJSONObject("transform");
+                return transform != null && transform.has(key);
+            }
+
+            @Override
+            public void apply(GameObject target, JSONObject json) {
+                setter.accept(target, json.getJSONObject("transform").getInt(key));
+            }
+        };
+    }
+
+    private static PropertyAdapter rootString(
+            String key, java.util.function.BiConsumer<GameObject, String> setter) {
+        return new PropertyAdapter() {
+            @Override
+            public boolean isPresentIn(JSONObject json) {
+                return json.has(key);
+            }
+
+            @Override
+            public void apply(GameObject target, JSONObject json) {
+                setter.accept(target, json.getString(key));
+            }
+        };
     }
 
     static Set<String> rootPropertyNames() {

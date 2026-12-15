@@ -96,4 +96,38 @@ class PlayStopRestorationTest {
         UILabel restoredLabel = (UILabel) canvasComp.getCanvas().getChildren().get(0);
         assertEquals("HP: 100", restoredLabel.getText());
     }
+
+    @Test
+    void stopWorldPreservesPendingScriptNamesWhenScriptsInstantiateDuringPlay() throws Exception {
+        java.nio.file.Path scriptsDir = projectFolder.resolve("scripts");
+        java.nio.file.Files.createDirectories(scriptsDir);
+        java.nio.file.Files.writeString(scriptsDir.resolve("PendingTestScript.java"), """
+                import com.ignis.core.IgnisScript;
+                public class PendingTestScript extends IgnisScript {
+                    @Override public void update(float dt) {}
+                }
+                """);
+
+        Game game = new Game();
+        ScriptManager sm = new ScriptManager(projectFolder.toFile());
+        try {
+            assertTrue(sm.compileAllScripts() >= 1);
+            game.setScriptManager(sm);
+
+            // Simula objeto carregado de cena com scriptNames preenchido, mas ainda sem instancia viva.
+            GameObject actor = new GameObject("Actor", game, 0, 0, 32, 32);
+            actor.setScriptNames(java.util.List.of("PendingTestScript"));
+            game.addEntity(actor);
+            assertTrue(actor.getScripts().isEmpty());
+
+            game.playWorldWithPreparedScripts();
+            assertEquals(1, actor.getScripts().size(), "Play deve instanciar script pendente");
+
+            game.stopWorld();
+            assertTrue(actor.getScriptNames().contains("PendingTestScript"),
+                    "Stop nao pode apagar scriptNames de scripts instanciados em Play");
+        } finally {
+            sm.close();
+        }
+    }
 }

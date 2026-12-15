@@ -1,8 +1,11 @@
 package com.ignis.core;
 
-import java.util.ArrayList;
+import org.json.JSONObject;
+
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -57,9 +60,7 @@ public final class PrefabEditService {
             return OperationResult.error(
                     "Erro: informe 'x' e 'y' juntos, ou nenhum dos dois (para usar a posicao salva no prefab).");
         }
-        double px = x != null ? x : -1;
-        double py = y != null ? y : -1;
-        List<GameObject> tree = prefabManager.instantiatePrefabTree(prefabName.trim(), px, py);
+        List<GameObject> tree = prefabManager.instantiatePrefabTree(prefabName.trim(), x, y);
         if (tree.isEmpty()) {
             return OperationResult.error("Erro: nao foi possivel instanciar o prefab: " + prefabName);
         }
@@ -192,6 +193,12 @@ public final class PrefabEditService {
             if (node instanceof Camera cam) {
                 game.addCamera(cam);
             }
+            for (Component comp : node.getComponents()) {
+                if (!(comp instanceof IgnisScript)) {
+                    // Garante re-registro de componentes nativos (ex: ColliderComponent) no Redo.
+                    comp.awake();
+                }
+            }
         }
     }
 
@@ -218,6 +225,7 @@ public final class PrefabEditService {
         final String layer;
         final String prefabName;
         final Set<String> overrides;
+        final Map<Component, JSONObject> componentStates;
 
         private InstanceStateSnapshot(GameObject go) {
             this.x = go.getX();
@@ -233,6 +241,10 @@ public final class PrefabEditService {
             PrefabLink link = go.getPrefabLink();
             this.prefabName = link != null ? link.getPrefabName() : null;
             this.overrides = link != null ? new HashSet<>(link.getOverriddenProperties()) : new HashSet<>();
+            this.componentStates = new IdentityHashMap<>();
+            for (Component comp : go.getComponents()) {
+                this.componentStates.put(comp, new JSONObject(comp.saveProperties().toString()));
+            }
         }
 
         static InstanceStateSnapshot capture(GameObject go) {
@@ -251,6 +263,16 @@ public final class PrefabEditService {
                 go.setSpritePath(spritePath);
                 go.setTag(tag);
                 go.setLayer(layer);
+                for (Map.Entry<Component, JSONObject> entry : componentStates.entrySet()) {
+                    Component comp = entry.getKey();
+                    if (!go.getComponents().contains(comp)) {
+                        go.addComponent(comp);
+                    }
+                    comp.loadProperties(new JSONObject(entry.getValue().toString()), null);
+                    if (!(comp instanceof IgnisScript)) {
+                        comp.awake();
+                    }
+                }
             });
             if (prefabName != null) {
                 PrefabLink link = go.getPrefabLink();
@@ -259,11 +281,8 @@ public final class PrefabEditService {
                     go.setPrefabLink(link);
                 } else {
                     link.setPrefabName(prefabName);
-                    link.clearAllOverrides();
                 }
-                for (String key : overrides) {
-                    link.setOverride(key);
-                }
+                link.replaceOverrides(overrides);
             }
         }
     }

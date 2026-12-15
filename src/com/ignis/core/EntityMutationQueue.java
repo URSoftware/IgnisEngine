@@ -22,6 +22,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 final class EntityMutationQueue {
 
+    // Game.getEntities() e moveEntityToIndex expoem liveEntities para leitores concorrentes
+    // e callers legados; por isso as mutacoes invalidam tickBufferDirty diretamente.
     private final CopyOnWriteArrayList<GameObject> liveEntities = new CopyOnWriteArrayList<>() {
         @Override
         public boolean add(GameObject e) {
@@ -33,6 +35,12 @@ final class EntityMutationQueue {
         public void add(int index, GameObject element) {
             tickBufferDirty = true;
             super.add(index, element);
+        }
+
+        @Override
+        public GameObject set(int index, GameObject element) {
+            tickBufferDirty = true;
+            return super.set(index, element);
         }
 
         @Override
@@ -64,13 +72,19 @@ final class EntityMutationQueue {
             tickBufferDirty = true;
             return super.removeAll(c);
         }
+
+        @Override
+        public boolean retainAll(Collection<?> c) {
+            tickBufferDirty = true;
+            return super.retainAll(c);
+        }
     };
     private final List<GameObject> tickBuffer = new ArrayList<>();
     private final List<GameObject> pendingAdds = new ArrayList<>();
     private final Set<GameObject> pendingRemovals = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<GameObject> retiredEntities = Collections.newSetFromMap(new IdentityHashMap<>());
 
-    private boolean tickBufferDirty = true;
+    private volatile boolean tickBufferDirty = true;
     private boolean updating;
 
     CopyOnWriteArrayList<GameObject> liveList() {

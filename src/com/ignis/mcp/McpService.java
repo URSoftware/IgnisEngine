@@ -62,6 +62,8 @@ public final class McpService {
         };
         editorSceneHost = sceneHost;
         editorRestart = restart;
+        editorUndoSink = com.ignis.core.UndoSink.NOOP;
+        editorDirty = null;
         if (registry != null && game != null) {
             registry.attachLiveEditor(game, play, stop, refresh, save, sceneHost, restart);
         }
@@ -122,13 +124,14 @@ public final class McpService {
         activeProject = projectFolder;
         registry = new IgnisToolRegistry(projectFolder);
         if (editorGame != null) {
-            if (editorSaveResult != null) {
-                registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSaveResult,
-                        editorSceneHost, editorRestart, editorUndoSink, editorDirty);
-            } else {
-                registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSave,
-                        editorSceneHost, editorRestart);
-            }
+            java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveHook = editorSaveResult != null
+                    ? editorSaveResult
+                    : (editorSave == null ? null : () -> {
+                        editorSave.run();
+                        return com.ignis.core.ProjectSaveResult.success(null);
+                    });
+            registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, saveHook,
+                    editorSceneHost, editorRestart, editorUndoSink, editorDirty);
         }
         if (windowCaptureSupplier != null) {
             registry.setWindowCaptureSupplier(windowCaptureSupplier);

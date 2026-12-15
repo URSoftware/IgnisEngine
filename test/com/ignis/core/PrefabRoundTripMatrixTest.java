@@ -168,6 +168,21 @@ class PrefabRoundTripMatrixTest {
         assertFalse(instance.getPrefabLink().isOverridden(frictionKey));
     }
 
+    @Test
+    void instantiatesPrefabAtNegativeWorldCoordinatesAndTracksOverrides() {
+        Game game = new Game();
+        PrefabManager manager = newManagerWithGame(game);
+        GameObject source = new GameObject("Marker", game, 25, 35, 32, 32);
+        assertTrue(manager.savePrefab(source, "Marker"));
+
+        GameObject spawned = manager.instantiatePrefab("Marker", -120.0, -45.0);
+        assertNotNull(spawned);
+        assertEquals(-120.0, spawned.getX());
+        assertEquals(-45.0, spawned.getY());
+        assertTrue(spawned.getPrefabLink().isOverridden("x"));
+        assertTrue(spawned.getPrefabLink().isOverridden("y"));
+    }
+
     private PrefabManager newManagerWithGame(Game game) {
         return new PrefabManager(projectFolder.toFile(), game, null);
     }

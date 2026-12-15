@@ -98,14 +98,58 @@ class SharedEditServiceUndoTest {
         undo.undo();
         assertTrue(game.getEntities().isEmpty());
 
-        // Redo completo restaura tudo na ordem exata.
-        undo.redo();
-        undo.redo();
-        undo.redo();
+        // Redo completo das 5 operacoes restaura tudo na ordem exata.
+        undo.redo(); // instantiate
+        undo.redo(); // rename
+        undo.redo(); // transform
         assertEquals(1, game.getEntities().size());
         assertEquals("CrateA", crate.getName());
         assertEquals(450.0, crate.getX());
         assertTrue(crate.getPrefabLink().isOverridden("rotation"));
+
+        undo.redo(); // revert
+        assertEquals(10.0, crate.getX());
+        assertFalse(crate.getPrefabLink().isOverridden("rotation"));
+
+        undo.redo(); // unpack
+        assertFalse(crate.isPrefabInstance());
+    }
+
+    @Test
+    void prefabRevertPropertyUndoRestoresComponentStateAndOverrides() {
+        Game game = new Game();
+        PrefabManager prefabs = new PrefabManager(projectFolder.toFile(), game, null);
+        game.setPrefabManager(prefabs);
+
+        GameObject template = new GameObject("Crate", game, 0, 0, 32, 32);
+        ColliderComponent tmplCol = new ColliderComponent();
+        tmplCol.setFriction(0.2);
+        template.addComponent(tmplCol);
+        assertTrue(prefabs.savePrefab(template, "Crate"));
+
+        GameObject instance = prefabs.instantiatePrefab("Crate");
+        game.addEntity(instance);
+        ColliderComponent instCol = instance.getComponent(ColliderComponent.class);
+        assertNotNull(instCol);
+        instCol.setFriction(0.95);
+        String key = PrefabPropertyRegistry.componentKey("ColliderComponent", "friction");
+        instance.notifyOverride(key);
+
+        UndoManager undo = new UndoManager();
+        PrefabEditService service = new PrefabEditService(game, prefabs, undo::push, () -> { });
+        PrefabEditService.OperationResult res = service.revertProperty(instance, key);
+        assertTrue(res.ok);
+        assertEquals(0.2, instCol.getFriction(), 0.0001);
+        assertFalse(instance.getPrefabLink().isOverridden(key));
+
+        undo.undo();
+        assertEquals(0.95, instCol.getFriction(), 0.0001,
+                "Undo de revertProperty deve restaurar valor do componente");
+        assertTrue(instance.getPrefabLink().isOverridden(key));
+
+        undo.redo();
+        assertEquals(0.2, instCol.getFriction(), 0.0001);
+        assertFalse(instance.getPrefabLink().isOverridden(key));
     }
 
     @Test
@@ -119,8 +163,9 @@ class SharedEditServiceUndoTest {
         UndoManager undo = new UndoManager();
         SceneEditService service = new SceneEditService(game, undo::push, () -> { });
 
-        String deleted = service.deleteObject("First");
-        assertTrue(deleted.startsWith("Objeto removido"));
+        SceneEditService.OperationResult deleted = service.deleteObject("First");
+        assertTrue(deleted.ok);
+        assertTrue(deleted.message.startsWith("Objeto removido"));
         assertEquals(1, game.getEntities().size());
         assertSame(second, game.getEntities().get(0));
 

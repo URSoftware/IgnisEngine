@@ -31,10 +31,12 @@ public final class AtomicFiles {
         if (content == null) {
             throw new IllegalArgumentException("content cannot be null");
         }
-        Path parent = target.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        Path normalized = target.toAbsolutePath().normalize();
+        Path parent = normalized.getParent();
+        if (parent == null) {
+            throw new IllegalArgumentException("target path must have a parent directory: " + target);
         }
+        Files.createDirectories(parent);
         Path temporary = Files.createTempFile(parent, ".ignis-", ".tmp");
         try {
             byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
@@ -49,7 +51,7 @@ public final class AtomicFiles {
                 // Garante alocacao fisica antes de substituir o arquivo alvo.
                 channel.force(true);
             }
-            replaceWithRetry(temporary, target);
+            replaceWithRetry(temporary, normalized);
         } finally {
             Files.deleteIfExists(temporary);
         }

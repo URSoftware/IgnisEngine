@@ -40,6 +40,7 @@ final class PlayModeSnapshot {
         final double localRotationOffset;
         final String prefabName;
         final Set<String> prefabOverrides;
+        final List<String> scriptNames;
         final Map<Component, JSONObject> componentStates;
 
         CapturedEntity(GameObject entity) {
@@ -67,6 +68,7 @@ final class PlayModeSnapshot {
             PrefabLink link = entity.getPrefabLink();
             this.prefabName = link != null ? link.getPrefabName() : null;
             this.prefabOverrides = link != null ? new HashSet<>(link.getOverriddenProperties()) : null;
+            this.scriptNames = new ArrayList<>(entity.getScriptNames());
             this.componentStates = new IdentityHashMap<>();
             for (Component comp : entity.getComponents()) {
                 this.componentStates.put(comp, new JSONObject(comp.saveProperties().toString()));
@@ -152,6 +154,8 @@ final class PlayModeSnapshot {
 
         restorePrefabLink(entity, snap);
         restoreComponents(entity, snap, game);
+        // Preserva anexos em scriptNames (ex: scripts carregados da cena ainda nao instanciados no capture).
+        entity.setScriptNames(snap.scriptNames);
         entity.resetScripts();
         entity.resetAnimator();
         // Garante que resetAnimator() nao alterou overrides do PrefabLink apos restauracao.
@@ -169,13 +173,8 @@ final class PlayModeSnapshot {
             entity.setPrefabLink(link);
         } else {
             link.setPrefabName(snap.prefabName);
-            link.clearAllOverrides();
         }
-        if (snap.prefabOverrides != null) {
-            for (String key : snap.prefabOverrides) {
-                link.setOverride(key);
-            }
-        }
+        link.replaceOverrides(snap.prefabOverrides);
     }
 
     private void restoreComponents(GameObject entity, CapturedEntity snap, Game game) {
@@ -203,6 +202,8 @@ final class PlayModeSnapshot {
             }
             comp.loadProperties(new JSONObject(entry.getValue().toString()), resolver);
             if (!(comp instanceof IgnisScript)) {
+                // Componentes nativos desanexados em Play (ex: ColliderComponent via onDetach)
+                // precisam re-registrar estado de runtime no editor ao retornar a EDITING.
                 comp.awake();
             }
         }
