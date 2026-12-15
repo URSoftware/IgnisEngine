@@ -27,7 +27,7 @@ import com.ignis.core.ui.UICanvas;
 import com.fxutilities.fxevents.core.GameSignalBus;
 import com.fxutilities.fxevents.core.SceneSignalDispatcher;
 
-public class Game extends Canvas {
+public class Game extends Canvas implements LoopTarget {
 
     public static final int WIDTH = 800;
     public static final int HEIGHT = 600;
@@ -737,12 +737,16 @@ public class Game extends Canvas {
         }
     }
 
-    public synchronized void start() {
+    public void start() {
         loop.start();
     }
 
-    public synchronized void stop() {
+    public void stop() {
         loop.stop();
+    }
+
+    boolean isLoopRunning() {
+        return loop.isRunning();
     }
 
     // ==================== GAME STATE CONTROL ====================
