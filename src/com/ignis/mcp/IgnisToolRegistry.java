@@ -263,12 +263,9 @@ public final class IgnisToolRegistry {
     // editor JavaFX, habilitando ferramentas de cena e de Play. Nulo no modo headless.
     Game liveGame;
     Runnable playHook, stopHook, saveHook;
+    java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResultHook;
     Runnable refreshHook;
-    // Relanca o processo do editor (ferramenta restart_editor). Injetado pelo
-    // IgnisEditorApp; nulo no modo headless (STDIO), onde nao ha editor a reiniciar.
     Runnable restartHook;
-    // Ponte para criar/listar/trocar de cena e copiar objetos entre cenas (nulo se o
-    // editor nao a injetou ainda — ver SceneHost). Ferramentas de SceneTools checam.
     SceneHost sceneHost;
 
     // Captura da janela inteira do editor, injetada pelo IgnisEditorApp (inversao de
@@ -296,6 +293,26 @@ public final class IgnisToolRegistry {
      */
     public void attachLiveEditor(Game game, Runnable play, Runnable stop, Runnable refresh, Runnable save,
             SceneHost sceneHost, Runnable restart) {
+        java.util.function.Supplier<com.ignis.core.ProjectSaveResult> resultSupplier =
+                save == null ? null : () -> {
+                    save.run();
+                    return com.ignis.core.ProjectSaveResult.success(null);
+                };
+        attachLiveEditor(game, play, stop, refresh, resultSupplier, sceneHost, restart);
+        this.saveHook = save;
+    }
+
+    /**
+     * Liga o registry ao editor vivo com retorno tipado de persistencia sincrona.
+     */
+    public void attachLiveEditor(
+            Game game,
+            Runnable play,
+            Runnable stop,
+            Runnable refresh,
+            java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResult,
+            SceneHost sceneHost,
+            Runnable restart) {
         this.liveGame = game;
         ScriptManager manager = scriptManager();
         game.setScriptManager(manager);
@@ -305,7 +322,8 @@ public final class IgnisToolRegistry {
         this.playHook = play;
         this.stopHook = stop;
         this.refreshHook = refresh;
-        this.saveHook = save;
+        this.saveResultHook = saveResult;
+        this.saveHook = saveResult == null ? null : saveResult::get;
         this.sceneHost = sceneHost;
         this.restartHook = restart;
         registerEditorTools();
@@ -718,7 +736,7 @@ public final class IgnisToolRegistry {
         + "  cena, reabre pronto e o preview aparece ate em edicao. Anexa o componente sozinho.\n"
         + "  Ex: ui_create_progressbar(name=hp, objectName=Player) faz um HUD que fica salvo.\n"
         + "- Nomes sao unicos POR CANVAS (o mesmo 'hp' pode existir no Player e no Boss).\n"
-        + "- Ao contrario da cena, edicao de UI persistente feita em Play NAO e descartada no Stop.\n"
+        + "- Ao encerrar o Play (stop_game), o snapshot inicial da cena e da UI persistente e restaurado.\n"
         + "- ui_attach_canvas/ui_set_canvas_props/ui_detach_canvas gerem o componente; ui_set_anchor\n"
         + "  e ui_set_style ajustam ancoras/cores/fonte/z; botao guarda actionData (ex 'signal:x')\n"
         + "  que um script le e conecta. Confira tudo com get_ui_tree (mostra a origem de cada widget).\n"

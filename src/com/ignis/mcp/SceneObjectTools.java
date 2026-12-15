@@ -262,11 +262,21 @@ final class SceneObjectTools {
 
         // save_project
         reg.add("save_project",
-            "Salva o projeto atual (sincroniza a cena para o arquivo .ignis).",
+            "Salva o projeto atual (sincroniza a cena para o arquivo .ignis e confirma gravacao no disco).",
             IgnisToolRegistry.objectSchema(),
             args -> {
-                if (reg.saveHook == null) return "Erro: salvar indisponivel.";
-                reg.saveHook.run();
+                if (reg.saveResultHook == null) {
+                    return "Erro: salvar indisponivel.";
+                }
+                com.ignis.core.ProjectSaveResult res = reg.saveResultHook.get();
+                if (res == null || !res.isOk()) {
+                    String err = res != null ? res.getErrorMessage() : "resultado nulo";
+                    return "Erro ao salvar projeto: " + err;
+                }
+                if (res.getSavedFile() != null) {
+                    return "Projeto salvo em " + res.getSavedFile().getAbsolutePath()
+                            + " (" + res.getSizeBytes() + " bytes).";
+                }
                 return "Projeto salvo.";
             });
     }

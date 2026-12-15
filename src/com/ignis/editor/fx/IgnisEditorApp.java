@@ -1135,7 +1135,7 @@ public class IgnisEditorApp extends Application {
             // independentemente de o bridge estar ligado agora (o toggle das
             // Configuracoes tambem se beneficia).
             com.ignis.mcp.McpService.setEditorContext(game,
-                    this::playWorld, this::stopWorld, this::refreshHierarchy, this::saveProjectSilently,
+                    this::playWorld, this::stopWorld, this::refreshHierarchy, this::saveProjectSynchronously,
                     mcpSceneHost, this::restartEditor);
             // Captura da janela inteira para a ferramenta MCP capture_editor_window
             // (validacao visual da GUI por agentes). O snapshot FX vive aqui; o
@@ -2132,20 +2132,48 @@ public class IgnisEditorApp extends Application {
         markProjectDirty();
     }
 
-    // Salvamento usado pelo Auto Save: nunca abre Alert modal (uma falha persistente de
-    // gravacao geraria um dialogo a cada intervalo). Erros vao so para a barra de status.
-    private void saveProjectSilently() {
-        if (currentProject == null || currentIgnisFile == null) return;
-        if (playing) return;
-        if (isCollabSessionProject()) return; // copia temporaria: o host e quem salva
+    // Salvamento sincrono usado por MCP e Auto Save: nunca abre Alert modal e so
+    // confirma sucesso apos gravacao validada no disco.
+    com.ignis.core.ProjectSaveResult saveProjectSynchronously() {
+        if (currentProject == null || currentIgnisFile == null) {
+            return com.ignis.core.ProjectSaveResult.failure("Nenhum projeto aberto para salvar.");
+        }
+        if (playing) {
+            return com.ignis.core.ProjectSaveResult.failure("Pare o Play antes de salvar o projeto.");
+        }
+        if (isCollabSessionProject()) {
+            return com.ignis.core.ProjectSaveResult.failure(
+                    "Projeto da sessao colaborativa: apenas o host salva no disco.");
+        }
         try {
             syncEntitiesToScene();
             IgnisProjectIO.save(currentProject, currentIgnisFile);
-            if (currentProject.getProjectFile() != null) currentIgnisFile = currentProject.getProjectFile();
+            if (currentProject.getProjectFile() != null) {
+                currentIgnisFile = currentProject.getProjectFile();
+            }
+            if (!currentIgnisFile.isFile() || currentIgnisFile.length() <= 0) {
+                return com.ignis.core.ProjectSaveResult.failure(
+                        "Arquivo .ignis ausente ou vazio apos gravacao: " + currentIgnisFile.getAbsolutePath());
+            }
+            EditorPrefs.addRecent(currentIgnisFile);
             projectDirty = false;
-            setStatus("Auto-saved: " + currentProject.getProjectName());
+            setStatus("Projeto salvo: " + currentProject.getProjectName());
+            return com.ignis.core.ProjectSaveResult.success(currentIgnisFile);
         } catch (Exception ex) {
-            setStatus("Auto-save falhou: " + ex.getMessage());
+            setStatus("Falha ao salvar: " + ex.getMessage());
+            return com.ignis.core.ProjectSaveResult.failure(ex.getMessage());
+        }
+    }
+
+    // Salvamento usado pelo Auto Save: nunca abre Alert modal (uma falha persistente de
+    // gravacao geraria um dialogo a cada intervalo). Erros vao so para a barra de status.
+    private void saveProjectSilently() {
+        if (currentProject == null || currentIgnisFile == null || playing || isCollabSessionProject()) {
+            return;
+        }
+        com.ignis.core.ProjectSaveResult result = saveProjectSynchronously();
+        if (!result.isOk()) {
+            setStatus("Auto-save falhou: " + result.getErrorMessage());
         }
     }
 

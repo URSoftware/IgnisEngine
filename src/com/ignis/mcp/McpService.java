@@ -22,6 +22,7 @@ public final class McpService {
     // Contexto vivo do editor, registrado uma vez no carregamento do projeto.
     private static Game editorGame;
     private static Runnable editorPlay, editorStop, editorRefresh, editorSave;
+    private static java.util.function.Supplier<com.ignis.core.ProjectSaveResult> editorSaveResult;
     private static SceneHost editorSceneHost;
     // Relanca o processo do editor (ferramenta restart_editor).
     private static Runnable editorRestart;
@@ -54,10 +55,35 @@ public final class McpService {
         editorStop = stop;
         editorRefresh = refresh;
         editorSave = save;
+        editorSaveResult = save == null ? null : () -> {
+            save.run();
+            return com.ignis.core.ProjectSaveResult.success(null);
+        };
         editorSceneHost = sceneHost;
         editorRestart = restart;
         if (registry != null && game != null) {
             registry.attachLiveEditor(game, play, stop, refresh, save, sceneHost, restart);
+        }
+    }
+
+    public static synchronized void setEditorContext(
+            Game game,
+            Runnable play,
+            Runnable stop,
+            Runnable refresh,
+            java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResult,
+            SceneHost sceneHost,
+            Runnable restart) {
+        editorGame = game;
+        editorPlay = play;
+        editorStop = stop;
+        editorRefresh = refresh;
+        editorSaveResult = saveResult;
+        editorSave = saveResult == null ? null : saveResult::get;
+        editorSceneHost = sceneHost;
+        editorRestart = restart;
+        if (registry != null && game != null) {
+            registry.attachLiveEditor(game, play, stop, refresh, saveResult, sceneHost, restart);
         }
     }
 
@@ -78,8 +104,13 @@ public final class McpService {
         activeProject = projectFolder;
         registry = new IgnisToolRegistry(projectFolder);
         if (editorGame != null) {
-            registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSave,
-                    editorSceneHost, editorRestart);
+            if (editorSaveResult != null) {
+                registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSaveResult,
+                        editorSceneHost, editorRestart);
+            } else {
+                registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSave,
+                        editorSceneHost, editorRestart);
+            }
         }
         if (windowCaptureSupplier != null) {
             registry.setWindowCaptureSupplier(windowCaptureSupplier);

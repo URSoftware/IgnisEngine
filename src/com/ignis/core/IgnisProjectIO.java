@@ -74,12 +74,18 @@ public class IgnisProjectIO {
          * @throws IOException In case of IO error
          */
         public static void save(Project project, File ignisFile) throws IOException {
-            // If the file is being saved outside the projects folder, move it there
             File projectsRoot = getProjectsRootFolder();
             String projectName = ignisFile.getName().replace(".ignis", "");
 
-            // Create project folder inside projects/
-            File projectMainFolder = new File(projectsRoot, projectName);
+            // Respeita projetos ja ancorados fora de <user.dir>/projects/ (ex: repos externos),
+            // mantendo o fallback legado para Save As / criacao em projects/<nome>/.
+            File targetParent = ignisFile.getParentFile();
+            boolean anchoredExternal = projectsRootOverride == null
+                    && targetParent != null
+                    && (ignisFile.isFile() || new File(targetParent, PROJECT_FOLDER_NAME).isDirectory());
+            File projectMainFolder = anchoredExternal
+                    ? targetParent
+                    : new File(projectsRoot, projectName);
             if (!projectMainFolder.exists()) {
                 projectMainFolder.mkdirs();
             }
@@ -110,7 +116,8 @@ public class IgnisProjectIO {
             File tempFile = java.nio.file.Files.createTempFile(
                     projectMainFolder.toPath(), projectName + ".", ".ignis.tmp").toFile();
             try {
-                try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(tempFile))) {
+                try (FileOutputStream fos = new FileOutputStream(tempFile);
+                        ZipOutputStream zos = new ZipOutputStream(fos)) {
 
                     // 1. Save project.json
                     ZipEntry projectEntry = new ZipEntry(PROJECT_FILE);
@@ -134,9 +141,14 @@ public class IgnisProjectIO {
                     // sem isto o .ignis/jogo exportado saía sem os recursos.
                     File assetsFolder = new File(projectFolder, "assets");
                     copyAssetsToZip(zos, assetsFolder, ASSETS_DIR);
+
+                    zos.finish();
+                    fos.flush();
+                    // Garante alocacao fisica do ZIP antes da troca atomica.
+                    fos.getFD().sync();
                 }
 
-                replaceWithTemp(tempFile, actualIgnisFile);
+                AtomicFiles.replaceWithRetry(tempFile.toPath(), actualIgnisFile.toPath());
 
             } catch (IOException | RuntimeException | Error failure) {
                 // O projeto no disco continua sendo o de antes: so o temporario cai.
@@ -158,41 +170,7 @@ public class IgnisProjectIO {
      * que ainda e muito melhor do que ter truncado o original la atras.</p>
      */
     private static void replaceWithTemp(File tempFile, File target) throws IOException {
-        IOException lastFailure = null;
-        final int attempts = 5;
-        for (int attempt = 1; attempt <= attempts; attempt++) {
-            try {
-                java.nio.file.Files.move(tempFile.toPath(), target.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-                return;
-            } catch (IOException atomicFailure) {
-                lastFailure = atomicFailure;
-                // OneDrive/antivirus podem recusar ATOMIC_MOVE mesmo quando o volume o
-                // anuncia como suportado. Tenta a troca comum antes de aguardar.
-                try {
-                    java.nio.file.Files.move(tempFile.toPath(), target.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    return;
-                } catch (IOException regularFailure) {
-                    lastFailure = regularFailure;
-                }
-            }
-
-            // Se o move ocorreu mas o provedor reportou erro ao finalizar metadados,
-            // o alvo valido ja existe e nao ha mais temporario para repetir.
-            if (!tempFile.exists() && target.isFile()) return;
-            if (attempt < attempts) {
-                try {
-                    Thread.sleep(50L * attempt);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("Save interrompido ao aguardar o arquivo do projeto", interrupted);
-                }
-            }
-        }
-        throw new IOException("Falha ao substituir o projeto apos " + attempts
-                + " tentativas: " + target.getAbsolutePath(), lastFailure);
+        AtomicFiles.replaceWithRetry(tempFile.toPath(), target.toPath());
     }
 
     /**

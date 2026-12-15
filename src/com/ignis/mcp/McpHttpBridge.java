@@ -142,6 +142,9 @@ public final class McpHttpBridge {
             }
         } catch (IllegalArgumentException iae) {
             respond(ex, 404, new JSONObject().put("ok", false).put("error", iae.getMessage()));
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            respond(ex, 503, new JSONObject().put("ok", false)
+                    .put("error", "Editor ocupado: a acao MCP nao iniciou no prazo."));
         } catch (Exception e) {
             respond(ex, 500, new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage())));
         }
