@@ -99,6 +99,80 @@ class PrefabSystemTest {
     }
 
     @Test
+    void inheritedChangesRemainInheritedAcrossTwoSaves() throws Exception {
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject source = new GameObject("Box", game, 0, 0, 32, 32);
+        assertTrue(manager.savePrefab(source, "Box"));
+        GameObject instance = manager.instantiatePrefab("Box");
+        game.addEntity(instance);
+        instance.setX(99);
+
+        source.setRotation(30);
+        source.setSpritePath("textures/first.png");
+        assertTrue(manager.savePrefab(source, "Box"));
+        assertEquals(30, instance.getRotation());
+        assertFalse(instance.getPrefabLink().isOverridden("rotation"));
+        assertFalse(instance.getPrefabLink().isOverridden("spritePath"));
+
+        source.setRotation(60);
+        source.setSpritePath("textures/second.png");
+        assertTrue(manager.savePrefab(source, "Box"));
+        assertEquals(60, instance.getRotation());
+        assertEquals("textures/second.png", instance.getSpritePath());
+        assertEquals(99, instance.getX());
+    }
+
+    @Test
+    void dimensionsAndZIndexAreLocalOverridesAndCanBeRevertedIndividually() throws Exception {
+        writePrefab("Box", 32, "textures/box.png");
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject instance = manager.instantiatePrefab("Box");
+        game.addEntity(instance);
+        instance.setWidth(64);
+        instance.setHeight(48);
+        instance.setZIndex(7);
+        assertTrue(instance.getPrefabLink().isOverridden("width"));
+        assertTrue(instance.getPrefabLink().isOverridden("height"));
+        assertTrue(instance.getPrefabLink().isOverridden("zIndex"));
+
+        assertTrue(manager.revertProperty(instance, "width"));
+        assertEquals(32, instance.getWidth());
+        assertFalse(instance.getPrefabLink().isOverridden("width"));
+        assertEquals(48, instance.getHeight());
+        assertTrue(instance.getPrefabLink().isOverridden("height"));
+
+        assertFalse(manager.revertProperty(instance, "unknown"));
+        assertTrue(instance.getPrefabLink().isOverridden("height"));
+        assertTrue(manager.revertProperty(instance, "height"));
+        assertEquals(32, instance.getHeight());
+        assertFalse(instance.getPrefabLink().isOverridden("height"));
+    }
+
+    @Test
+    void removingBaseSpritePathClearsSpriteOnNonOverriddenInstances() throws Exception {
+        Game game = new Game();
+        PrefabManager manager = newManager(game);
+        GameObject source = new GameObject("Badge", game, 0, 0, 32, 32);
+        source.setSpritePath("textures/badge.png");
+        assertTrue(manager.savePrefab(source, "Badge"));
+
+        GameObject inherited = manager.instantiatePrefab("Badge");
+        GameObject overridden = manager.instantiatePrefab("Badge");
+        overridden.setSpritePath("textures/custom.png");
+        game.addEntity(inherited);
+        game.addEntity(overridden);
+
+        source.setSpritePath(null);
+        assertTrue(manager.savePrefab(source, "Badge"));
+
+        assertNull(inherited.getSpritePath());
+        assertFalse(inherited.getPrefabLink().isOverridden("spritePath"));
+        assertEquals("textures/custom.png", overridden.getSpritePath());
+    }
+
+    @Test
     void applyOverridesToPrefabUpdatesBaseAndClearsOverrides() throws Exception {
         writePrefab("Box", 32, "textures/box.png");
         Game game = new Game();

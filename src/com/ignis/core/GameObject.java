@@ -142,7 +142,10 @@ public class GameObject {
     public void setScaleY(double scaleY) { this.scaleY = scaleY; }
 
     public int getZIndex() { return zIndex; }
-    public void setZIndex(int zIndex) { this.zIndex = zIndex; }
+    public void setZIndex(int zIndex) {
+        this.zIndex = zIndex;
+        notifyOverride("zIndex");
+    }
 
     public boolean isWorldCollision() { return worldCollision; }
     public void setWorldCollision(boolean worldCollision) { this.worldCollision = worldCollision; }
@@ -198,8 +201,20 @@ public class GameObject {
         return prefabLink != null;
     }
 
+    private int prefabOverrideSuppressionDepth;
+
+    void applyPrefabBaseState(Runnable change) {
+        prefabOverrideSuppressionDepth++;
+        try {
+            change.run();
+        } finally {
+            prefabOverrideSuppressionDepth--;
+        }
+    }
+
     public void notifyOverride(String propertyName) {
-        if (prefabLink != null && propertyName != null && !propertyName.trim().isEmpty()) {
+        if (prefabLink != null && prefabOverrideSuppressionDepth == 0
+                && propertyName != null && !propertyName.trim().isEmpty()) {
             prefabLink.setOverride(propertyName);
         }
     }
@@ -236,10 +251,12 @@ public class GameObject {
 
     public void setWidth(int width) {
         this.width = width;
+        notifyOverride("width");
     }
 
     public void setHeight(int height) {
         this.height = height;
+        notifyOverride("height");
     }
 
     public double getRotation() {

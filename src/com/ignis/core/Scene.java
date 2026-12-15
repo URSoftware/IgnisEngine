@@ -216,7 +216,7 @@ public class Scene {
      * scripts de usuario. Novos componentes nativos passam a ser serializados
      * sem alterar a Scene (plano item 5).
      */
-    private static Component instantiateNativeComponent(String typeName) {
+    static Component instantiateNativeComponent(String typeName) {
         if (typeName == null || typeName.isEmpty() || !typeName.matches("[A-Za-z0-9_]+")) {
             return null;
         }
@@ -408,8 +408,8 @@ public class Scene {
         return scene;
     }
 
-    private static Component findExactComponent(GameObject entity,
-                                                 Class<?> componentClass) {
+    static Component findExactComponent(GameObject entity,
+                                        Class<?> componentClass) {
         for (Component component : entity.getComponents()) {
             if (component.getClass().equals(componentClass)) {
                 return component;

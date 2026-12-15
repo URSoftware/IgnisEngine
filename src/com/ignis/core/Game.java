@@ -483,28 +483,26 @@ public class Game extends Canvas {
             return null;
         }
         
-        GameObject instance = prefabManager.instantiatePrefab(prefabName, x, y);
-        
+        java.util.List<GameObject> tree = prefabManager.instantiatePrefabTree(prefabName, x, y);
+        GameObject instance = tree.isEmpty() ? null : tree.get(0);
+
         if (instance != null) {
-            // Adicionar o objeto ao jogo
-            addEntity(instance);
-            
-            // Marcar como objeto criado em runtime (será removido quando o jogo parar)
-            if (gameState == GameState.PLAYING) {
-                runtimeObjects.add(instance);
-            }
-            
-            // Se estiver em modo de jogo, inicializar scripts. addComponent mantem
-            // components/scripts coerentes e ja chama start() quando PLAYING.
-            if (gameState == GameState.PLAYING && scriptManager != null) {
-                for (String scriptName : new java.util.ArrayList<>(instance.getScriptNames())) {
-                    IgnisScript script = scriptManager.createScriptInstance(scriptName, instance, this);
-                    if (script != null) {
-                        instance.addComponent(script);
+            for (GameObject node : tree) {
+                addEntity(node);
+                if (gameState == GameState.PLAYING) {
+                    runtimeObjects.add(node);
+                }
+                if (gameState == GameState.PLAYING && scriptManager != null
+                        && node.getScripts().isEmpty()) {
+                    for (String scriptName : new java.util.ArrayList<>(node.getScriptNames())) {
+                        IgnisScript script = scriptManager.createScriptInstance(scriptName, node, this);
+                        if (script != null) {
+                            node.addComponent(script);
+                        }
                     }
                 }
             }
-            
+
             // Em PLAYING este metodo e caminho quente (spawners chamam varias vezes
             // por segundo); logar cada clone inunda o console e o stderr. O log fica
             // restrito a instanciacoes feitas em modo de edicao.
@@ -514,7 +512,7 @@ public class Game extends Canvas {
         } else {
             IgnisLogger.error("Falha ao instanciar prefab '" + prefabName + "'. Verifique se a prefab existe.");
         }
-        
+
         return instance;
     }
     
