@@ -1136,7 +1136,7 @@ public class IgnisEditorApp extends Application {
             // Configuracoes tambem se beneficia).
             com.ignis.mcp.McpService.setEditorContext(game,
                     this::playWorld, this::stopWorld, this::refreshHierarchy, this::saveProjectSynchronously,
-                    mcpSceneHost, this::restartEditor);
+                    mcpSceneHost, this::restartEditor, undoManager::push, this::markProjectDirty);
             // Captura da janela inteira para a ferramenta MCP capture_editor_window
             // (validacao visual da GUI por agentes). O snapshot FX vive aqui; o
             // registry so conhece o Supplier<BufferedImage>.
@@ -1818,68 +1818,54 @@ public class IgnisEditorApp extends Application {
         opt.ifPresent(this::instantiatePrefabByName);
     }
 
+    private com.ignis.core.PrefabEditService prefabEditService() {
+        return new com.ignis.core.PrefabEditService(
+                game,
+                getPrefabManager(),
+                undoManager::push,
+                () -> {
+                    refreshHierarchy();
+                    markProjectDirty();
+                });
+    }
+
     // Instancia o prefab nomeado, adiciona a cena e registra desfazer/refazer.
      void instantiatePrefabByName(String name) {
         if (name == null || !requireProject()) return;
-        com.ignis.core.PrefabManager pm = getPrefabManager();
-        if (pm == null) return;
-        GameObject obj;
-        try {
-            obj = pm.instantiatePrefab(name);
-        } catch (Exception ex) {
-            new Alert(Alert.AlertType.ERROR, "Falha ao instanciar prefab:\n" + ex.getMessage()).showAndWait();
+        com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().instantiate(name, null, null);
+        if (!res.ok || res.target == null) {
+            new Alert(Alert.AlertType.ERROR, res.message).showAndWait();
             return;
         }
-        if (obj == null) {
-            new Alert(Alert.AlertType.ERROR, "Prefab nao encontrado ou invalido: " + name).showAndWait();
-            return;
-        }
-        addEntityTracked(obj);
-        refreshHierarchy();
-        selectEntity(obj);
-        markProjectDirty();
-        setStatus("Prefab instanciado: " + obj.getName());
-        undoManager.push("Instanciar " + obj.getName(),
-                () -> { removeEntityTracked(obj); refreshHierarchy(); selectEntity(null); markProjectDirty(); },
-                () -> { addEntityTracked(obj); refreshHierarchy(); selectEntity(obj); markProjectDirty(); });
+        selectEntity(res.target);
+        setStatus("Prefab instanciado: " + res.target.getName());
     }
 
     void applySelectedPrefabOverrides() {
-        if (selected == null || !selected.isPrefabInstance()) {
+        com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().applyOverrides(selected);
+        if (!res.ok) {
             setStatus("Nenhuma instância de prefab selecionada.");
             return;
         }
-        com.ignis.core.PrefabManager pm = getPrefabManager();
-        if (pm != null && pm.applyOverridesToPrefab(selected)) {
-            setStatus("Overrides aplicados ao Prefab: " + selected.getPrefabLink().getPrefabName());
-            refreshHierarchy();
-            markProjectDirty();
-        }
+        setStatus(res.message);
     }
 
     void revertSelectedPrefabOverrides() {
-        if (selected == null || !selected.isPrefabInstance()) {
+        com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().revertInstance(selected);
+        if (!res.ok) {
             setStatus("Nenhuma instância de prefab selecionada.");
             return;
         }
-        com.ignis.core.PrefabManager pm = getPrefabManager();
-        if (pm != null && pm.revertInstanceToPrefab(selected)) {
-            setStatus("Instância revertida para o Prefab base.");
-            refreshHierarchy();
-            markProjectDirty();
-        }
+        setStatus("Instância revertida para o Prefab base.");
     }
 
     void unpackSelectedPrefab() {
-        if (selected == null || !selected.isPrefabInstance()) {
+        com.ignis.core.PrefabEditService.OperationResult res = prefabEditService().unpack(selected);
+        if (!res.ok) {
             setStatus("Nenhuma instância de prefab selecionada.");
             return;
         }
-        String name = selected.getPrefabLink().getPrefabName();
-        selected.unpackPrefab();
-        setStatus("Objeto desvinculado do Prefab (" + name + ").");
-        refreshHierarchy();
-        markProjectDirty();
+        setStatus(res.message);
     }
 
     void openPrefabMode(String prefabName) {

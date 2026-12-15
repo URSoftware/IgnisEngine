@@ -265,6 +265,8 @@ public final class IgnisToolRegistry {
     Runnable playHook, stopHook, saveHook;
     java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResultHook;
     Runnable refreshHook;
+    Runnable dirtyHook;
+    com.ignis.core.UndoSink undoSink = com.ignis.core.UndoSink.NOOP;
     Runnable restartHook;
     SceneHost sceneHost;
 
@@ -313,6 +315,23 @@ public final class IgnisToolRegistry {
             java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResult,
             SceneHost sceneHost,
             Runnable restart) {
+        attachLiveEditor(game, play, stop, refresh, saveResult, sceneHost, restart,
+                com.ignis.core.UndoSink.NOOP, null);
+    }
+
+    /**
+     * Liga o registry ao editor vivo com persistencia tipada, UndoSink e callback de dirty.
+     */
+    public void attachLiveEditor(
+            Game game,
+            Runnable play,
+            Runnable stop,
+            Runnable refresh,
+            java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResult,
+            SceneHost sceneHost,
+            Runnable restart,
+            com.ignis.core.UndoSink undoSink,
+            Runnable dirtyHook) {
         this.liveGame = game;
         ScriptManager manager = scriptManager();
         game.setScriptManager(manager);
@@ -322,11 +341,31 @@ public final class IgnisToolRegistry {
         this.playHook = play;
         this.stopHook = stop;
         this.refreshHook = refresh;
+        this.dirtyHook = dirtyHook;
+        this.undoSink = undoSink != null ? undoSink : com.ignis.core.UndoSink.NOOP;
         this.saveResultHook = saveResult;
         this.saveHook = saveResult == null ? null : saveResult::get;
         this.sceneHost = sceneHost;
         this.restartHook = restart;
         registerEditorTools();
+    }
+
+    void afterSceneEdit() {
+        if (refreshHook != null) {
+            refreshHook.run();
+        }
+        if (dirtyHook != null) {
+            dirtyHook.run();
+        }
+    }
+
+    com.ignis.core.SceneEditService sceneEditService() {
+        return new com.ignis.core.SceneEditService(liveGame, undoSink, this::afterSceneEdit);
+    }
+
+    com.ignis.core.PrefabEditService prefabEditService() {
+        PrefabManager pm = liveGame != null ? liveGame.getPrefabManager() : null;
+        return new com.ignis.core.PrefabEditService(liveGame, pm, undoSink, this::afterSceneEdit);
     }
 
     /**

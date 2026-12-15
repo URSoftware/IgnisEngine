@@ -21,8 +21,9 @@ public final class McpService {
 
     // Contexto vivo do editor, registrado uma vez no carregamento do projeto.
     private static Game editorGame;
-    private static Runnable editorPlay, editorStop, editorRefresh, editorSave;
+    private static Runnable editorPlay, editorStop, editorRefresh, editorSave, editorDirty;
     private static java.util.function.Supplier<com.ignis.core.ProjectSaveResult> editorSaveResult;
+    private static com.ignis.core.UndoSink editorUndoSink = com.ignis.core.UndoSink.NOOP;
     private static SceneHost editorSceneHost;
     // Relanca o processo do editor (ferramenta restart_editor).
     private static Runnable editorRestart;
@@ -74,6 +75,20 @@ public final class McpService {
             java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResult,
             SceneHost sceneHost,
             Runnable restart) {
+        setEditorContext(game, play, stop, refresh, saveResult, sceneHost, restart,
+                com.ignis.core.UndoSink.NOOP, null);
+    }
+
+    public static synchronized void setEditorContext(
+            Game game,
+            Runnable play,
+            Runnable stop,
+            Runnable refresh,
+            java.util.function.Supplier<com.ignis.core.ProjectSaveResult> saveResult,
+            SceneHost sceneHost,
+            Runnable restart,
+            com.ignis.core.UndoSink undoSink,
+            Runnable dirtyHook) {
         editorGame = game;
         editorPlay = play;
         editorStop = stop;
@@ -82,8 +97,11 @@ public final class McpService {
         editorSave = saveResult == null ? null : saveResult::get;
         editorSceneHost = sceneHost;
         editorRestart = restart;
+        editorUndoSink = undoSink != null ? undoSink : com.ignis.core.UndoSink.NOOP;
+        editorDirty = dirtyHook;
         if (registry != null && game != null) {
-            registry.attachLiveEditor(game, play, stop, refresh, saveResult, sceneHost, restart);
+            registry.attachLiveEditor(game, play, stop, refresh, saveResult, sceneHost, restart,
+                    editorUndoSink, editorDirty);
         }
     }
 
@@ -106,7 +124,7 @@ public final class McpService {
         if (editorGame != null) {
             if (editorSaveResult != null) {
                 registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSaveResult,
-                        editorSceneHost, editorRestart);
+                        editorSceneHost, editorRestart, editorUndoSink, editorDirty);
             } else {
                 registry.attachLiveEditor(editorGame, editorPlay, editorStop, editorRefresh, editorSave,
                         editorSceneHost, editorRestart);

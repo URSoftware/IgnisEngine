@@ -126,20 +126,13 @@ final class SceneObjectTools {
         reg.add("set_object_transform",
             "Altera posicao/tamanho/rotacao de um GameObject existente.",
             IgnisToolRegistry.schemaWith(transformProps, List.of("name")),
-            args -> {
-                GameObject go = reg.findObject(args.optString("name", ""));
-                if (go == null) return "Erro: objeto nao encontrado: " + args.optString("name", "");
-                if (args.has("x")) go.setX(args.optDouble("x"));
-                if (args.has("y")) go.setY(args.optDouble("y"));
-                if (args.has("width")) go.setWidth(args.optInt("width"));
-                if (args.has("height")) go.setHeight(args.optInt("height"));
-                if (args.has("rotation")) go.setRotation(args.optDouble("rotation"));
-                // Hierarquia (Fase C): o objeto fica onde foi posto (recaptura o offset
-                // se tiver pai) e os filhos acompanham — como no editor.
-                if (reg.liveGame != null) reg.liveGame.syncHierarchyAfterEditorMove(go);
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return "Transform atualizado: " + go.getName();
-            });
+            args -> reg.sceneEditService().setTransform(
+                    args.optString("name", ""),
+                    args.has("x") ? args.optDouble("x") : null,
+                    args.has("y") ? args.optDouble("y") : null,
+                    args.has("width") ? args.optInt("width") : null,
+                    args.has("height") ? args.optInt("height") : null,
+                    args.has("rotation") ? args.optDouble("rotation") : null));
 
         // set_object_sprite
         Map<String, String> spriteProps = new LinkedHashMap<>();
@@ -230,15 +223,7 @@ final class SceneObjectTools {
         reg.add("delete_object",
             "Remove um GameObject da cena ativa pelo nome.",
             IgnisToolRegistry.schemaWith(Map.of("name", "Nome do objeto a remover"), List.of("name")),
-            args -> {
-                if (reg.liveGame == null) return "Erro: editor nao disponivel.";
-                String name = args.optString("name", "").trim();
-                GameObject go = reg.findObject(name);
-                if (go == null) return "Erro: objeto nao encontrado: " + name;
-                reg.liveGame.removeEntity(go);
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return "Objeto removido: " + name;
-            });
+            args -> reg.sceneEditService().deleteObject(args.optString("name", "")));
 
         // play_game
         reg.add("play_game",
@@ -372,23 +357,9 @@ final class SceneObjectTools {
             "Instancia um prefab na cena ativa, opcionalmente numa posicao especifica.",
             IgnisToolRegistry.schemaWith(instPrefabProps, List.of("prefabName")),
             args -> {
-                if (reg.liveGame == null) return "Erro: editor nao disponivel.";
-                String name = args.optString("prefabName", "").trim();
-                if (name.isEmpty()) return "Erro: 'prefabName' obrigatorio.";
-                if (args.has("x") != args.has("y")) {
-                    return "Erro: informe 'x' e 'y' juntos, ou nenhum dos dois (para usar a posicao salva no prefab).";
-                }
-                GameObject go;
-                if (args.has("x")) {
-                    go = reg.liveGame.instantiatePrefab(name, args.optDouble("x"), args.optDouble("y"));
-                } else {
-                    PrefabManager pm = reg.liveGame.getPrefabManager();
-                    go = pm != null ? pm.instantiatePrefab(name) : null;
-                    if (go != null) reg.liveGame.addEntity(go);
-                }
-                if (go == null) return "Erro: nao foi possivel instanciar o prefab: " + name;
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return "Prefab instanciado: " + go.getName() + " @ (" + (int) go.getX() + "," + (int) go.getY() + ")";
+                Double x = args.has("x") ? args.optDouble("x") : null;
+                Double y = args.has("y") ? args.optDouble("y") : null;
+                return reg.prefabEditService().instantiate(args.optString("prefabName", ""), x, y).message;
             });
 
         // delete_prefab
@@ -419,44 +390,22 @@ final class SceneObjectTools {
         reg.add("apply_prefab_overrides",
             "Propaga as alteracoes de uma instancia de prefab da cena para o arquivo .prefab.json.",
             IgnisToolRegistry.schemaWith(Map.of("objectName", "Nome do objeto instancia de prefab"), List.of("objectName")),
-            args -> {
-                GameObject go = reg.findObject(args.optString("objectName", ""));
-                if (go == null) return "Erro: objeto nao encontrado.";
-                if (!go.isPrefabInstance()) return "Erro: objeto nao e uma instancia de prefab.";
-                PrefabManager pm = reg.liveGame != null ? reg.liveGame.getPrefabManager() : null;
-                if (pm == null) return "Erro: PrefabManager indisponivel.";
-                boolean ok = pm.applyOverridesToPrefab(go);
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return ok ? "Overrides aplicados ao prefab " + go.getPrefabLink().getPrefabName() : "Erro ao aplicar overrides.";
-            });
+            args -> reg.prefabEditService().applyOverrides(
+                    reg.findObject(args.optString("objectName", ""))).message);
 
         // revert_prefab_instance
         reg.add("revert_prefab_instance",
             "Reverte uma instancia de prefab na cena para os valores do arquivo original.",
             IgnisToolRegistry.schemaWith(Map.of("objectName", "Nome da instancia de prefab"), List.of("objectName")),
-            args -> {
-                GameObject go = reg.findObject(args.optString("objectName", ""));
-                if (go == null) return "Erro: objeto nao encontrado.";
-                if (!go.isPrefabInstance()) return "Erro: objeto nao e uma instancia de prefab.";
-                PrefabManager pm = reg.liveGame != null ? reg.liveGame.getPrefabManager() : null;
-                if (pm == null) return "Erro: PrefabManager indisponivel.";
-                boolean ok = pm.revertInstanceToPrefab(go);
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return ok ? "Instancia revertida ao prefab base." : "Erro ao reverter instancia.";
-            });
+            args -> reg.prefabEditService().revertInstance(
+                    reg.findObject(args.optString("objectName", ""))).message);
 
         // unpack_prefab_instance
         reg.add("unpack_prefab_instance",
             "Desvincula uma instancia de prefab, transformando-a em um GameObject autonomo.",
             IgnisToolRegistry.schemaWith(Map.of("objectName", "Nome da instancia de prefab"), List.of("objectName")),
-            args -> {
-                GameObject go = reg.findObject(args.optString("objectName", ""));
-                if (go == null) return "Erro: objeto nao encontrado.";
-                if (!go.isPrefabInstance()) return "Erro: objeto nao e uma instancia de prefab.";
-                go.unpackPrefab();
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return "Objeto desvinculado do prefab.";
-            });
+            args -> reg.prefabEditService().unpack(
+                    reg.findObject(args.optString("objectName", ""))).message);
     }
 
     private void registerGameObjectExtraTools() {
@@ -468,24 +417,8 @@ final class SceneObjectTools {
             "Renomeia um GameObject existente sem alterar seu ID, componentes ou hierarquia. "
             + "Recusa nome vazio ou ja usado; referencias autorais por nome devem ser validadas depois.",
             IgnisToolRegistry.schemaWith(renameProps, List.of("name", "newName")),
-            args -> {
-                String currentName = args.optString("name", "").trim();
-                String newName = args.optString("newName", "").trim();
-                if (currentName.isEmpty()) return "Erro: 'name' obrigatorio.";
-                if (newName.isEmpty()) return "Erro: 'newName' obrigatorio e nao pode ser vazio.";
-                GameObject go = reg.findObject(currentName);
-                if (go == null) return "Erro: objeto nao encontrado: " + currentName;
-                if (currentName.equals(newName)) return "Sem mudanca: objeto ja se chama " + newName;
-                GameObject collision = reg.findObject(newName);
-                if (collision != null && collision != go) {
-                    return "Erro: ja existe objeto com o nome: " + newName;
-                }
-                String id = go.getId();
-                go.setName(newName);
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return "Objeto renomeado: " + currentName + " -> " + newName
-                        + " (id preservado: " + id + ")";
-            });
+            args -> reg.sceneEditService().renameObject(
+                    args.optString("name", ""), args.optString("newName", "")));
 
         // set_object_metadata
         Map<String, String> metadataProps = new LinkedHashMap<>();
@@ -495,31 +428,18 @@ final class SceneObjectTools {
         reg.add("set_object_metadata",
             "Edita tag e/ou camada nomeada de um GameObject sem tocar em transform, visual ou componentes.",
             IgnisToolRegistry.schemaWith(metadataProps, List.of("name")),
-            args -> {
-                GameObject go = reg.findObject(args.optString("name", ""));
-                if (go == null) return "Erro: objeto nao encontrado: " + args.optString("name", "");
-                if (!args.has("tag") && !args.has("layer")) {
-                    return "Erro: informe ao menos 'tag' ou 'layer'.";
-                }
-                if (args.has("tag")) go.setTag(args.optString("tag", "").trim());
-                if (args.has("layer")) go.setLayer(args.optString("layer", "").trim());
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return "Metadados atualizados: " + go.getName() + " (tag='" + go.getTag()
-                        + "', layer='" + go.getLayer() + "')";
-            });
+            args -> reg.sceneEditService().setMetadata(
+                    args.optString("name", ""),
+                    args.has("tag") ? args.optString("tag", "") : null,
+                    args.has("layer") ? args.optString("layer", "") : null));
 
         // set_object_visible
         reg.add("set_object_visible",
             "Mostra ou esconde um GameObject (afeta apenas a renderizacao).",
             IgnisToolRegistry.schemaWith(new LinkedHashMap<>(Map.of("name", "Nome do objeto", "visible", "true para mostrar, false para esconder")),
                     List.of("name", "visible")),
-            args -> {
-                GameObject go = reg.findObject(args.optString("name", ""));
-                if (go == null) return "Erro: objeto nao encontrado: " + args.optString("name", "");
-                go.setVisible(args.optBoolean("visible", true));
-                if (reg.refreshHook != null) reg.refreshHook.run();
-                return (args.optBoolean("visible", true) ? "Visivel: " : "Escondido: ") + go.getName();
-            });
+            args -> reg.sceneEditService().setVisible(
+                    args.optString("name", ""), args.optBoolean("visible", true)));
 
         // set_object_name_color
         reg.add("set_object_name_color",
