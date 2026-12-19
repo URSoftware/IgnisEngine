@@ -39,7 +39,11 @@ public final class IgnisMcpBridge {
     private static void notifyAfterFxAction() {
         Runnable hook = afterFxAction;
         if (hook != null) {
-            hook.run();
+            try {
+                hook.run();
+            } catch (Throwable ignored) {
+                // O callback pos-acao e apenas aviso de render; nunca deve mascarar o resultado MCP.
+            }
         }
     }
 

@@ -109,13 +109,6 @@ public class IgnisEditorApp extends Application {
      Menu recentMenu;
     private boolean projectDirty = false;
     private javafx.animation.Timeline projectAutoSaveTimer;
-    private final java.util.concurrent.atomic.AtomicBoolean saveInProgress = new java.util.concurrent.atomic.AtomicBoolean(false);
-    private final Object saveLock = new Object();
-    private final java.util.concurrent.ExecutorService saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "IgnisAutoSave");
-        t.setDaemon(true);
-        return t;
-    });
     private volatile long lastViewportInteractionNanos = 0L;
     private volatile boolean viewportDirty = true;
     private volatile Runnable viewportRenderWakeup;
@@ -2201,14 +2194,10 @@ public class IgnisEditorApp extends Application {
         }
         try {
             syncEntitiesToScene();
-            final File savedFile;
-            synchronized (saveLock) {
-                IgnisProjectIO.save(currentProject, currentIgnisFile);
-                savedFile = currentProject.getProjectFile() != null
-                        ? currentProject.getProjectFile()
-                        : currentIgnisFile;
+            IgnisProjectIO.save(currentProject, currentIgnisFile);
+            if (currentProject.getProjectFile() != null) {
+                currentIgnisFile = currentProject.getProjectFile();
             }
-            currentIgnisFile = savedFile;
             if (!currentIgnisFile.isFile() || currentIgnisFile.length() <= 0) {
                 return com.ignis.core.ProjectSaveResult.failure(
                         "Arquivo .ignis ausente ou vazio apos gravacao: " + currentIgnisFile.getAbsolutePath());
@@ -2223,48 +2212,15 @@ public class IgnisEditorApp extends Application {
         }
     }
 
-    // Salvamento usado pelo Auto Save: nunca abre Alert modal e empacota o ZIP fora da FX thread.
+    // Salvamento usado pelo Auto Save, restart e pre-sync colaborativo: sincrono para
+    // evitar data races em Project/Scene e impedir aborto em thread daemon no restart.
     private void saveProjectSilently() {
         if (currentProject == null || currentIgnisFile == null || playing || isCollabSessionProject()) {
             return;
         }
-        if (!saveInProgress.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            syncEntitiesToScene();
-            final Project projectSnapshot = currentProject;
-            final File targetIgnis = currentIgnisFile;
-            saveExecutor.submit(() -> {
-                try {
-                    final File savedFile;
-                    synchronized (saveLock) {
-                        IgnisProjectIO.save(projectSnapshot, targetIgnis);
-                        savedFile = projectSnapshot.getProjectFile() != null
-                                ? projectSnapshot.getProjectFile()
-                                : targetIgnis;
-                    }
-                    if (!savedFile.isFile() || savedFile.length() <= 0) {
-                        Platform.runLater(() -> setStatus(
-                                "Auto-save falhou: arquivo ausente ou vazio apos gravacao."));
-                        return;
-                    }
-                    Platform.runLater(() -> {
-                        if (projectSnapshot == currentProject) {
-                            currentIgnisFile = savedFile;
-                            projectDirty = false;
-                            setStatus("Auto-saved: " + projectSnapshot.getProjectName());
-                        }
-                    });
-                } catch (Exception ex) {
-                    Platform.runLater(() -> setStatus("Auto-save falhou: " + ex.getMessage()));
-                } finally {
-                    saveInProgress.set(false);
-                }
-            });
-        } catch (Exception ex) {
-            saveInProgress.set(false);
-            setStatus("Auto-save falhou: " + ex.getMessage());
+        com.ignis.core.ProjectSaveResult result = saveProjectSynchronously();
+        if (!result.isOk()) {
+            setStatus("Auto-save falhou: " + result.getErrorMessage());
         }
     }
 
